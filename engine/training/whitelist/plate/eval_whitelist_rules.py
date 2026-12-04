@@ -28,8 +28,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1] / "ocr"))
-from eval_ocr import load_sets  # noqa: E402
-from eval_whitelist import read_all, score  # noqa: E402
+from eval_whitelist import read_all, score, whitelist_sets  # noqa: E402
 from src.processors.plate_ocr import DEFAULT_MIN_CONFIDENCE, MAX_FUZZY_EDITS, PlateWhitelistManager, _levenshtein_distance  # noqa: E402
 
 RULES = ("canon", "contain", "province_tail", "fuzzy", "fuzzy_screw")
@@ -79,7 +78,7 @@ def make_matcher(rules, max_dist=None):
 
 def main():
     rows = []
-    for items in load_sets().values():
+    for items in whitelist_sets().values():
         rows += read_all(items, 0)
 
     full, engine = make_matcher(ENGINE_RULES, ENGINE_MAX_DIST), PlateWhitelistManager.is_plate_match

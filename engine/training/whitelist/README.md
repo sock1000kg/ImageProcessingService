@@ -21,7 +21,7 @@ From the repo root, with the Engine's venv (the scripts call the Engine's own de
 | 1. Data | `bash engine/training/whitelist/face/fetch.sh`; `bash engine/training/ocr/fetch.sh`; `bash infra/bench/dataset/fetch.sh --set max` | LFW (13,233 photos); the trungdinh22 plate characters; the UET plate images | `engine/training/datasets/lfw/`, `…/vn-plate-ocr/`, `infra/bench/dataset/` |
 | 2. Faces | `MODELS_DIR=engine/models engine/.venv/bin/python engine/training/whitelist/face/eval_face_whitelist.py` | 600 LFW owners vs 600 strangers: owner kept / stranger leaked per threshold and face width (`--align`: whole-photo upper bound, `--model`: another detector) | `face/results/face_whitelist*.json` (`by-detector/` for `--model` runs) |
 | 2b. Small faces | `MODELS_DIR=engine/models engine/.venv/bin/python engine/training/whitelist/face/eval_align_cutoff.py` | same LFW faces at 64 down to 16 px, aligned vs plain resize: where alignment stops helping | `face/results/align_cutoff.json` |
-| 3. Plates | `engine/.venv/bin/python engine/training/whitelist/plate/eval_whitelist.py` | 616 Vietnamese plate crops (OCR sets): owner kept / stranger leaked with the Engine's OCR + matcher | `plate/results/whitelist.json` |
+| 3. Plates | `engine/.venv/bin/python engine/training/whitelist/plate/eval_whitelist.py` | 576 Vietnamese plate crops (OCR sets, minus the 40 UET plates the reading method was chosen on): owner kept / stranger leaked with the Engine's OCR + matcher | `plate/results/whitelist.json` |
 | 3b. Matcher rules | `engine/.venv/bin/python engine/training/whitelist/plate/eval_whitelist_rules.py` | same plates, each matcher rule on or off alone | `plate/results/whitelist_rules.json` |
 | 4. Size thresholds | `engine/.venv/bin/python engine/training/detection/accuracy/size_thresholds.py yolo26n-1280-e20-crowd@1280` | a bench run's detections (WIDER val faces): size-dependent detection thresholds vs one global threshold | printed |
 
@@ -29,17 +29,18 @@ From the repo root, with the Engine's venv (the scripts call the Engine's own de
 
 ## Plates (done, in the Engine)
 
-Test: the 616 Vietnamese plates of `eval_ocr.py` (one-line and two-line mixed). Every plate is its own owner and every other
+Test: 576 Vietnamese plates of `eval_ocr.py` (one-line and two-line mixed): all 536 trungdinh-val plates and the 40
+uet-handread plates not used to choose the Engine's reading method (`whitelist_sets`). Every plate is its own owner and every other
 plate is a stranger. Run: `engine/training/whitelist/plate/eval_whitelist_rules.py` (each matcher rule alone, leave-one-out, edit-distance caps).
 
 | Matcher | Owner kept | Plates matched by some other plate | Stranger leaked, 20-plate whitelist |
 | --- | --- | --- | --- |
-| Exact string only | 90.1% | 0.3% | 0.012% |
-| All five rules (the Engine until 2026-11-12) | 97.7% | **46.1%** | **3.0%** |
-| Without the fuzzy rule alone | 95.6% | 1.8% | 0.082% |
-| All rules, edit distance <= 2 | 97.7% | 7.1% | 0.30% |
-| All rules, edit distance <= 1 | 97.4% | 1.5% | 0.053% |
-| **Engine now** (distance <= 1, `province_tail` removed) | **97.4%** | **1.0%** | **0.036%** |
+| Exact string only | 89.4% | 0.35% | 0.014% |
+| All five rules (the Engine until 2026-11-12) | 97.6% | **46.9%** | **3.3%** |
+| Without the fuzzy rule alone | 95.3% | 1.9% | 0.094% |
+| All rules, edit distance <= 2 | 97.6% | 7.1% | 0.31% |
+| All rules, edit distance <= 1 | 97.2% | 1.6% | 0.061% |
+| **Engine now** (distance <= 1, `province_tail` removed) | **97.2%** | **1.04%** | **0.041%** |
 
 - The leak came from the fuzzy rule allowing 2-3 edits on short plates: almost half of all plates matched some other plate.
   One edit still covers a single OCR misread. `province_tail` ("29D163516" against "29Y23516") was a second lenient fuzzy

@@ -49,9 +49,11 @@ class Settings(BaseModel):
         "MODE_FAST",
         "yolo26n-1280-e5-dashcam.pt@1280:face=0.17,plate=0.11",
     )
+    # Max privacy's face threshold 0.08: the lowest two-decimal value at which its face precision on the detection
+    # bench beats deface's at its default (0.670 vs 0.643), keeping recall 0.787 against deface's 0.640.
     mode_max_privacy: str = os.getenv(
         "MODE_MAX_PRIVACY",
-        "yolo26s-1280-e5-dashcam.pt@1280:face=0.06,plate=0.05",
+        "yolo26s-1280-e5-dashcam.pt@1280:face=0.08,plate=0.05",
     )
 
     # Resilience & Fault Tolerance

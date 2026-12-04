@@ -1314,6 +1314,13 @@ input[type="range"].comparison-range::-moz-range-thumb {
 }
 .detection-overlay-editing .detection-box {
   pointer-events: auto;
+  cursor: pointer;
+}
+.detection-overlay-editing .detection-box-label {
+  display: none;
+}
+.detection-overlay-editing .detection-box.is-highlighted .detection-box-label {
+  display: block;
 }
 .stage-draw-area {
   position: absolute;
@@ -1324,6 +1331,37 @@ input[type="range"].comparison-range::-moz-range-thumb {
 }
 .stage-drag-preview {
   pointer-events: none;
+}
+/* Unredact mode draws boxes that turn tracks off, so the cursor differs from drawing blur. */
+.video-draw-area.is-unredact-mode {
+  cursor: cell;
+}
+/* Unredact boxes: amber and dashed, so they read apart from redacted (blue) and allow-listed (green dotted) boxes. */
+/* Boxes the user drew are dashed; the model's are solid. */
+.detection-box.detection-box-drawn {
+  border-style: dashed;
+}
+.detection-box-unredact {
+  border-style: dashed;
+  border-color: var(--box-review);
+}
+.detection-box-unredact .detection-box-label {
+  background: var(--box-review);
+  color: var(--box-ink);
+}
+/* A redacted track inside an Unredact box on this frame that the box does not turn off (its title says why). */
+.detection-overlay-editing .detection-box.is-unredact-miss {
+  outline: 2px dotted var(--box-review);
+  outline-offset: 2px;
+}
+/* The draw-mode button takes the colour of the boxes it draws. */
+.draw-kind-button.is-redact {
+  border-color: var(--box-redacted);
+  color: var(--box-redacted);
+}
+.draw-kind-button.is-unredact {
+  border-color: var(--box-review);
+  color: var(--box-review);
 }
 .detection-box {
   position: absolute;
@@ -1387,13 +1425,6 @@ input[type="range"].comparison-range::-moz-range-thumb {
   padding: 2px 4px;
   border-bottom-right-radius: var(--radius-sm);
 }
-.detection-box-toggle {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  margin: 0;
-  cursor: pointer;
-}
 .detection-box > .delete-item-button {
   position: absolute;
   top: 0;
@@ -1404,6 +1435,63 @@ input[type="range"].comparison-range::-moz-range-thumb {
   min-height: 24px;
   background: var(--surface);
   font-size: 0.85rem;
+}
+.editable-box {
+  cursor: move;
+  touch-action: none;
+}
+.box-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--box-halo);
+  border-radius: 2px;
+  background: var(--box-redacted);
+}
+.box-handle[data-handle="nw"] {
+  top: -5px;
+  left: -5px;
+  cursor: nwse-resize;
+}
+.box-handle[data-handle="n"] {
+  top: -5px;
+  left: 50%;
+  margin-left: -5px;
+  cursor: ns-resize;
+}
+.box-handle[data-handle="ne"] {
+  top: -5px;
+  right: -5px;
+  cursor: nesw-resize;
+}
+.box-handle[data-handle="e"] {
+  top: 50%;
+  right: -5px;
+  margin-top: -5px;
+  cursor: ew-resize;
+}
+.box-handle[data-handle="se"] {
+  bottom: -5px;
+  right: -5px;
+  cursor: nwse-resize;
+}
+.box-handle[data-handle="s"] {
+  bottom: -5px;
+  left: 50%;
+  margin-left: -5px;
+  cursor: ns-resize;
+}
+.box-handle[data-handle="sw"] {
+  bottom: -5px;
+  left: -5px;
+  cursor: nesw-resize;
+}
+.box-handle[data-handle="w"] {
+  top: 50%;
+  left: -5px;
+  margin-top: -5px;
+  cursor: ew-resize;
 }
 .result-actions {
   display: flex;
@@ -1454,6 +1542,30 @@ input[type="range"].comparison-range::-moz-range-thumb {
   justify-content: space-between;
   gap: 14px;
   margin-top: 10px;
+}
+/* A note inside a controls row sits level with the buttons and takes the free width. */
+.viewer-controls .preview-note {
+  flex: 1;
+  margin: 0;
+}
+.preview-note kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.inline-number-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+/* A number inside a sentence ("Shown on at most [2] frames") only needs room for a few digits. */
+.inline-number-field input {
+  width: 5em;
 }
 .overlay-toggle {
   display: inline-flex;
@@ -1542,6 +1654,18 @@ input[type="range"].comparison-range::-moz-range-thumb {
     border-color var(--dur-fast) var(--ease-out);
   border: 0;
 }
+/* Drawn boxes sit above the model's tracks, with a stripe in their box colour and a rule below the last one. */
+.detection-row.added-row {
+  border-left: 3px solid var(--box-redacted);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+.detection-row.added-row.is-unredact {
+  border-left-color: var(--box-review);
+}
+.detection-row.added-row + .detection-row:not(.added-row) {
+  margin-top: var(--space-2);
+  box-shadow: 0 -1px 0 0 var(--border);
+}
 .detection-row:hover,
 .detection-row:focus-visible,
 .detection-row.active-row {
@@ -1567,6 +1691,27 @@ input[type="range"].comparison-range::-moz-range-thumb {
 .detection-notes {
   color: var(--warn);
   font-size: var(--text-xs);
+}
+/* The notes of a track the user unflagged: kept to read, no longer a warning. */
+.detection-notes.is-muted {
+  color: var(--text-3);
+}
+/* The video viewer's right-hand list with its This frame / Needs review switch above it. */
+.detection-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.list-views {
+  display: flex;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.ghost-button[aria-pressed="true"] {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 .report-card {
   margin-top: 18px;
@@ -1682,11 +1827,17 @@ input[type="range"].comparison-range::-moz-range-thumb {
   .result-viewer > .viewer-empty {
     height: min(var(--stage-h), calc((100cqw - 304px) * 0.66)); /* 304 = detections pane + gap. */
   }
-  .result-viewer > .detection-list {
+  .result-viewer > .detection-list,
+  .result-viewer > .detection-pane {
     grid-column: 2;
     grid-row: 1 / -1;
     position: absolute;
     inset: 0;
+    max-height: none;
+  }
+  .result-viewer > .detection-pane .detection-list {
+    flex: 1;
+    min-height: 0;
     max-height: none;
   }
   .result-viewer > .empty-inline {
@@ -2470,6 +2621,27 @@ input[type="range"].comparison-range::-moz-range-thumb {
   width: 100%;
   height: 100%;
 }
+/* Edit mode's player controls, under the video so the whole picture can be drawn on. */
+.reviewed-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.player-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.player-bar input[type="range"] {
+  flex: 1;
+}
+.player-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .video-box-overlay {
   position: absolute;
   inset: 0;
@@ -2479,22 +2651,11 @@ input[type="range"].comparison-range::-moz-range-thumb {
 }
 .video-box-overlay rect {
   fill: none;
-  stroke: var(--accent);
+  stroke: var(--box-focus);
   stroke-width: 3;
   vector-effect: non-scaling-stroke;
 }
-.video-review-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0 0 var(--space-3);
-  padding: 0;
-  list-style: none;
-  max-height: 220px;
-  overflow-y: auto;
-}
-.video-review-list li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+/* A dark halo keeps the jump's outline readable on bright and busy frames. */
+.video-box-overlay {
+  filter: drop-shadow(0 0 1.5px var(--box-ink));
 }

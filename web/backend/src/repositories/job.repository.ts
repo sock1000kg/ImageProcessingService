@@ -235,6 +235,7 @@ export async function insertEditJob(job: {
   inputBytes?: number | null;
   replacesJobId: string;
   resultSummary: Record<string, unknown>;
+  reviewedTrackIds?: number[];
 }) {
   return prisma.job.create({
     data: {
@@ -247,6 +248,21 @@ export async function insertEditJob(job: {
       status: JobStatus.PENDING,
       replacesJobId: job.replacesJobId,
       resultSummary: job.resultSummary as unknown as Prisma.InputJsonValue,
+      reviewedTrackIds: job.reviewedTrackIds ?? [],
+    },
+  });
+}
+
+/**
+ * Saves a job's review marks: `reviewed` sets or clears reviewedAt, `reviewedTrackIds` replaces the ticked tracks.
+ * Either may be left out to keep it as it is.
+ */
+export async function updateJobReview(id: string, review: { reviewed?: boolean; reviewedTrackIds?: number[] }) {
+  return prisma.job.update({
+    where: { id },
+    data: {
+      ...(review.reviewed === undefined ? {} : { reviewedAt: review.reviewed ? new Date() : null }),
+      ...(review.reviewedTrackIds === undefined ? {} : { reviewedTrackIds: review.reviewedTrackIds }),
     },
   });
 }
@@ -329,6 +345,21 @@ export async function countJobsByBatchId(batchId: string): Promise<number> {
 export async function countOtherJobsWithInput(inputKey: string, excludeJobId: string): Promise<number> {
   return prisma.job.count({
     where: { inputKey, id: { not: excludeJobId } },
+  });
+}
+
+/**
+ * Counts other jobs whose resultSummary references the same tracksKey.
+ *
+ * Why count before deleting: A failed or active edit job carries the original video's tracksKey,
+ * so deleting one job must not remove tracks.json.gz while another job still needs it.
+ */
+export async function countOtherJobsWithTracksKey(tracksKey: string, excludeJobId: string): Promise<number> {
+  return prisma.job.count({
+    where: {
+      id: { not: excludeJobId },
+      resultSummary: { path: ["tracksKey"], equals: tracksKey },
+    },
   });
 }
 

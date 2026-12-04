@@ -20,10 +20,12 @@ Complies strictly with Contract §2B, §3 B2, and §4:
 - Cleans up all temporary files in /tmp to honor read-only root filesystems.
 """
 import os
+import gzip
 import time
 import math
 import json
 import logging
+import posixpath
 import tempfile
 import subprocess
 import shutil
@@ -99,6 +101,107 @@ CRF_MAP: Dict[str, int] = {
     "high": 23,  # default
     "max": 18,
 }
+
+# File name for the per-frame track boxes sidecar stored next to the video result (Contract §5).
+# Why: keeps the sidecar co-located with result.mp4 so video-render can re-render without re-running models.
+TRACK_BOXES_FILENAME = "tracks.json.gz"
+
+# File name of the constant-frame-rate copy stored next to result.mp4 for variable-frame-rate uploads.
+# Why: the editor maps ms to frames with round(ms * fps / 1000), which is only exact on a CFR stream.
+SOURCE_VIDEO_FILENAME = "source.mp4"
+
+# Tolerance, in frames, for a frame's timestamp against its index at the nominal rate.
+# Why: within half a frame the editor's round(ms * fps / 1000) and the Engine's frame numbering agree;
+# container timestamp rounding stays far below it.
+MAX_FRAME_DRIFT_FRAMES = 0.5
+
+# H.264 CRF for the CFR copy.
+# Why: near visually lossless, because the copy feeds detection and every later edit render.
+SOURCE_VIDEO_CRF = 18
+
+# Characters of ffmpeg stderr kept in a CFR conversion error.
+# Why: enough to identify the cause without copying a long encoder log into the failure message.
+FFMPEG_ERROR_TAIL_CHARS = 1000
+
+# Format version embedded in tracks.json.gz (Contract §2B).
+# Why: allows video-render to detect incompatible schema changes instead of misreading coordinates.
+TRACK_BOXES_VERSION = 1
+
+# MinIO bucket where video results and tracks.json.gz are stored (Contract §5).
+# Why: process() only receives output_key (not the bucket), so the bucket name must be known for sidecar upload/download.
+RESULTS_BUCKET = "results"
+
+
+def _sibling_key(output_key: str, filename: str) -> str:
+    """Return the key of ``filename`` in the same directory as ``output_key``."""
+    return posixpath.join(posixpath.dirname(output_key), filename)
+
+
+def track_boxes_key(output_key: str) -> str:
+    """Build the object key for tracks.json.gz in the same directory as output_key."""
+    return _sibling_key(output_key, TRACK_BOXES_FILENAME)
+
+
+def source_video_key(output_key: str) -> str:
+    """Build the object key for the CFR source.mp4 copy in the same directory as output_key."""
+    return _sibling_key(output_key, SOURCE_VIDEO_FILENAME)
+
+
+def encode_track_boxes(data: Dict[str, Any]) -> bytes:
+    """Serialize per-frame track boxes to compact gzip-compressed JSON for storage."""
+    return gzip.compress(json.dumps(data, separators=(",", ":")).encode("utf-8"))
+
+
+def decode_track_boxes(raw: bytes) -> Dict[str, Any]:
+    """Decompress and validate a tracks.json.gz payload, rejecting unsupported versions.
+
+    Raises InvalidInputFileError if the payload cannot be decoded, is not a dict,
+    or has a version other than TRACK_BOXES_VERSION so corrupt or future formats fail fast.
+    """
+    try:
+        data = json.loads(gzip.decompress(raw))
+    except Exception as exc:
+        raise InvalidInputFileError(f"Cannot decode tracks file: {exc}") from exc
+
+    if not isinstance(data, dict):
+        raise InvalidInputFileError("Tracks file must decode to a JSON object.")
+
+    if data.get("version") != TRACK_BOXES_VERSION:
+        raise InvalidInputFileError(
+            f"Unsupported tracks file version: {data.get('version')} (expected {TRACK_BOXES_VERSION})"
+        )
+
+    return data
+
+
+def video_summary(metadata: "VideoMetadata") -> Dict[str, Any]:
+    """Build the Contract §3 B2/B4 'video' summary dict from probed video metadata."""
+    return {
+        "width": metadata.width,
+        "height": metadata.height,
+        "fps": round(metadata.fps, 2),
+        "durationMs": metadata.duration_ms,
+        "frames": metadata.frames,
+        "hasAudio": metadata.has_audio,
+    }
+
+
+def parse_redaction(params: Dict[str, Any]) -> Tuple[str, int, float]:
+    """Parse redaction style, strength, and clamped padding from job params.
+
+    Normalizes unknown styles to 'blur', falls back to the style's default
+    strength, and clamps padding to [0.0, 0.5] so video-redact and video-render
+    interpret params identically.
+    """
+    redaction_cfg = params.get("redaction", {})
+    style = str(redaction_cfg.get("style", "blur")).lower()
+    if style not in ("blur", "pixelate", "blackout"):
+        style = "blur"
+
+    default_strength = DEFAULT_REDACTION_STRENGTHS.get(style, 15)
+    strength = int(redaction_cfg.get("strength", default_strength))
+    padding = max(0.0, min(0.5, float(redaction_cfg.get("padding", 0.1))))
+    return style, strength, padding
 
 # Frames x264 buffers ahead to place B-frames and share bitrate (preset "fast" uses 30).
 # Why: each buffered frame costs several MB at 1440p; 10 frames cut the encoder's peak RAM from about 1.1 GB to
@@ -661,6 +764,36 @@ class TrackManager:
 
         return tracks_summary, counts
 
+    def to_track_boxes(self, tracks_summary: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Export the track list and per-frame boxes for tracks.json.gz (Contract §2B).
+
+        The file is now where the full track list lives so the COMPLETED event stays small.
+        Each entry copies the summary item from to_contract_summary and adds ``boxes``
+        (detection plus held frames sorted by frame, with detections taking precedence),
+        including whitelisted tracks so the user can toggle redaction in video-render.
+        """
+        tracks_data: List[Dict[str, Any]] = []
+        for item in tracks_summary:
+            track = self.tracks[item["trackId"]]
+            frames = sorted(set(track.held_boxes.keys()) | set(track.detections.keys()))
+            boxes: List[List[int]] = []
+            for f in frames:
+                if f in track.detections:
+                    x1, y1, x2, y2 = track.detections[f].box
+                else:
+                    x1, y1, x2, y2 = track.held_boxes[f]
+                boxes.append([f, int(x1), int(y1), int(x2), int(y2)])
+
+            tracks_data.append({**item, "boxes": boxes})
+
+        return {
+            "version": TRACK_BOXES_VERSION,
+            "fps": self.fps,
+            "width": self.orig_w,
+            "height": self.orig_h,
+            "tracks": tracks_data,
+        }
+
 
 class VideoProbe:
     """Utility to probe video metadata using ffprobe with OpenCV fallback."""
@@ -678,6 +811,51 @@ class VideoProbe:
 
         resolved_ffmpeg = resolve_ffmpeg_bin(ffmpeg_bin)
         return VideoProbe._probe_with_opencv(video_path, resolved_ffmpeg)
+
+    @staticmethod
+    def frame_times_s(video_path: str, ffprobe_bin: str = "ffprobe") -> List[float]:
+        """Read presentation timestamps of the video packets, sorted, without decoding any frame."""
+        cmd = [
+            resolve_ffprobe_bin(ffprobe_bin),
+            "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "packet=pts_time",
+            "-of", "csv=p=0",
+            video_path,
+        ]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60)
+            if res.returncode != 0:
+                logger.warning(f"ffprobe could not read frame times; treating the video as constant frame rate: {res.stderr[-200:]}")
+                return []
+        except Exception as e:
+            logger.warning(f"ffprobe could not read frame times; treating the video as constant frame rate: {e}")
+            return []
+
+        times: List[float] = []
+        for line in res.stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                times.append(float(line))
+            except ValueError:
+                continue
+        return sorted(times)
+
+    @staticmethod
+    def needs_constant_frame_rate(frame_times_s: List[float], fps: float) -> bool:
+        """True when any frame drifts more than MAX_FRAME_DRIFT_FRAMES from i / fps.
+
+        This catches dropped or variable frames and a wrong nominal rate, since the
+        editor's round(ms * fps / 1000) only lands on frame i when timestamps follow i / fps.
+        """
+        # Without a positive time span there is no rate to measure, and the conversion would divide by zero.
+        if len(frame_times_s) < 2 or fps <= 0 or frame_times_s[-1] <= frame_times_s[0]:
+            return False
+        times = np.asarray(frame_times_s, dtype=float)
+        expected = times[0] + np.arange(len(times)) / fps
+        return bool(np.abs(times - expected).max() > MAX_FRAME_DRIFT_FRAMES / fps)
 
     @staticmethod
     def _probe_with_ffprobe(video_path: str, ffprobe_bin: str) -> Optional[VideoMetadata]:
@@ -1288,13 +1466,7 @@ class VideoRedactProcessor(BaseProcessor):
             targets_param = [targets_param]
         targets_set = set(t.lower() for t in targets_param)
 
-        style = str(redaction_cfg.get("style", "blur")).lower()
-        if style not in ("blur", "pixelate", "blackout"):
-            style = "blur"
-
-        default_strength = DEFAULT_REDACTION_STRENGTHS.get(style, 15)
-        strength = int(redaction_cfg.get("strength", default_strength))
-        padding = max(0.0, min(0.5, float(redaction_cfg.get("padding", 0.1))))
+        style, strength, padding = parse_redaction(params)
 
         # Detection mode (fast / max_privacy) picks the model, input size and base thresholds, as for images.
         # No mode: the processor's own model and size, with the default thresholds.
@@ -1329,26 +1501,31 @@ class VideoRedactProcessor(BaseProcessor):
 
         throttler = ProgressThrottler(callback=progress_callback, min_interval_sec=2.0)
 
-        # Temporary working directory inside /tmp (read-only rootfs compliance)
-        with tempfile.TemporaryDirectory(dir=tempfile.gettempdir(), prefix="vid_redact_") as work_dir:
-            input_video_path = os.path.join(work_dir, "input.mp4")
-            raw_audio_path = os.path.join(work_dir, "audio.m4a")
-            output_video_path = os.path.join(work_dir, "output.mp4")
-
-            with open(input_video_path, "wb") as f:
-                f.write(input_bytes)
-
-            metadata = VideoProbe.probe(input_video_path, ffprobe_bin=self.ffprobe_bin)
-            logger.info(
-                f"Probed video: {metadata.width}x{metadata.height} @ {metadata.fps:.2f}fps, "
-                f"frames={metadata.frames}, duration={metadata.duration_ms}ms, hasAudio={metadata.has_audio}"
+        # Reference faces are loaded before anything else, as image jobs do.
+        # Why: a reference photo with no face fails the job with WHITELIST_REFERENCE_ERROR, and it should do that in
+        # seconds instead of after the whole tracking pass (most of a video's processing time).
+        ref_embeddings = []
+        whitelist_mgr = None
+        if has_face_whitelist:
+            whitelist_mgr = self._get_whitelist_manager()
+            active_storage = storage_client or self.storage_client
+            ref_embeddings = whitelist_mgr.load_reference_embeddings(
+                faces_specs=face_specs,
+                yolo_model=self._get_model(),
+                class_mapping=self.class_mapping,
+                storage_client=active_storage,
             )
 
-            audio_extracted = False
-            if metadata.has_audio:
-                audio_extracted = AudioHandler.extract_audio(
-                    input_video_path, raw_audio_path, ffmpeg_bin=self.ffmpeg_bin
-                )
+        # Temporary working directory inside /tmp (read-only rootfs compliance)
+        with tempfile.TemporaryDirectory(dir=tempfile.gettempdir(), prefix="vid_redact_") as work_dir:
+            input_video_path, metadata, audio_path, converted = self._prepare_input(
+                work_dir, input_bytes, normalize_frame_rate=True
+            )
+            source_video_bytes: Optional[bytes] = None
+            if converted:
+                with open(input_video_path, "rb") as f:
+                    source_video_bytes = f.read()
+            output_video_path = os.path.join(work_dir, "output.mp4")
 
             # Pass 1: Tracking & Trajectory Analysis (10% -> 45%)
             track_mgr = self._track_pass(
@@ -1365,14 +1542,6 @@ class VideoRedactProcessor(BaseProcessor):
             if has_face_whitelist:
                 if progress_callback:
                     progress_callback(45, "MATCHING_WHITELIST")
-                whitelist_mgr = self._get_whitelist_manager()
-                active_storage = storage_client or self.storage_client
-                ref_embeddings = whitelist_mgr.load_reference_embeddings(
-                    faces_specs=face_specs,
-                    yolo_model=self._get_model(),
-                    class_mapping=self.class_mapping,
-                    storage_client=active_storage,
-                )
                 self._evaluate_face_whitelist(
                     track_mgr=track_mgr,
                     ref_embeddings=ref_embeddings,
@@ -1393,15 +1562,17 @@ class VideoRedactProcessor(BaseProcessor):
             self._render_pass(
                 input_video_path=input_video_path,
                 output_video_path=output_video_path,
-                audio_path=raw_audio_path if audio_extracted else None,
+                audio_path=audio_path,
                 metadata=metadata,
-                track_mgr=track_mgr,
+                boxes_for_frame=track_mgr.get_active_redactions,
                 crf=crf_value,
                 style=style,
                 strength=strength,
                 padding=padding,
                 throttler=throttler,
             )
+
+            tracks_summary, counts = track_mgr.to_contract_summary(review_threshold=review_threshold)
 
             # Final export stage
             if progress_callback:
@@ -1415,19 +1586,9 @@ class VideoRedactProcessor(BaseProcessor):
 
         processing_time_ms = int((time.monotonic() - start_time) * 1000)
 
-        tracks_summary, counts = track_mgr.to_contract_summary(review_threshold=review_threshold)
-
         result_summary: Dict[str, Any] = {
-            "video": {
-                "width": metadata.width,
-                "height": metadata.height,
-                "fps": round(metadata.fps, 2),
-                "durationMs": metadata.duration_ms,
-                "frames": metadata.frames,
-                "hasAudio": metadata.has_audio,
-            },
+            "video": video_summary(metadata),
             "counts": counts,
-            "tracks": tracks_summary,
             "redaction": {
                 "style": style,
                 "strength": strength,
@@ -1443,13 +1604,114 @@ class VideoRedactProcessor(BaseProcessor):
             "processingTimeMs": processing_time_ms,
         }
 
+        active_storage = storage_client or self.storage_client
+        if active_storage is not None and output_key:
+            if source_video_bytes is not None:
+                source_key = source_video_key(output_key)
+                active_storage.upload_file(RESULTS_BUCKET, source_key, source_video_bytes, "video/mp4")
+                result_summary["sourceKey"] = source_key
+            tracks_key = track_boxes_key(output_key)
+            data = encode_track_boxes(track_mgr.to_track_boxes(tracks_summary))
+            active_storage.upload_file(RESULTS_BUCKET, tracks_key, data, "application/gzip")
+            result_summary["tracksKey"] = tracks_key
+        else:
+            # Why the two cases differ: the NATS COMPLETED event must not grow with the number of tracks
+            # (Contract §3 B2); offline callers (tools and tests) have nowhere to upload and read the summary directly.
+            result_summary["tracks"] = tracks_summary
+            logger.warning(
+                "Skipping tracks.json.gz upload (storage_client or output_key missing); video will not be editable."
+            )
+
         return output_bytes, result_summary, "video/mp4"
+
+    def _prepare_input(
+        self,
+        work_dir: str,
+        input_bytes: bytes,
+        normalize_frame_rate: bool = False,
+    ) -> Tuple[str, VideoMetadata, Optional[str], bool]:
+        """Write input video bytes to work_dir, probe metadata, and extract audio if present.
+
+        When ``normalize_frame_rate`` is True, a variable-frame-rate upload is converted
+        once to a constant-frame-rate ``source.mp4``; the returned path is then the copy.
+        The fourth value says whether a copy was made, so the caller can upload it.
+        Shared by video-redact and video-render so both decode, probe, and preserve
+        original audio identically.
+        """
+        input_video_path = os.path.join(work_dir, "input.mp4")
+        raw_audio_path = os.path.join(work_dir, "audio.m4a")
+
+        with open(input_video_path, "wb") as f:
+            f.write(input_bytes)
+
+        metadata = VideoProbe.probe(input_video_path, ffprobe_bin=self.ffprobe_bin)
+        logger.info(
+            f"Probed video: {metadata.width}x{metadata.height} @ {metadata.fps:.2f}fps, "
+            f"frames={metadata.frames}, duration={metadata.duration_ms}ms, hasAudio={metadata.has_audio}"
+        )
+
+        converted = False
+        if normalize_frame_rate:
+            times = VideoProbe.frame_times_s(input_video_path, self.ffprobe_bin)
+            if VideoProbe.needs_constant_frame_rate(times, metadata.fps):
+                measured_fps = (len(times) - 1) / (times[-1] - times[0])
+                dst = os.path.join(work_dir, SOURCE_VIDEO_FILENAME)
+                self._convert_to_constant_frame_rate(input_video_path, dst, measured_fps)
+                old_fps, old_frames = metadata.fps, metadata.frames
+                input_video_path = dst
+                metadata = VideoProbe.probe(input_video_path, ffprobe_bin=self.ffprobe_bin)
+                converted = True
+                logger.info(
+                    f"Converted variable frame rate video: {old_fps:.2f}fps/{old_frames} frames "
+                    f"-> {metadata.fps:.2f}fps/{metadata.frames} frames"
+                )
+
+        audio_extracted = False
+        if metadata.has_audio:
+            audio_extracted = AudioHandler.extract_audio(
+                input_video_path, raw_audio_path, ffmpeg_bin=self.ffmpeg_bin
+            )
+
+        return input_video_path, metadata, raw_audio_path if audio_extracted else None, converted
+
+    def _convert_to_constant_frame_rate(self, src: str, dst: str, fps: float) -> None:
+        """Re-encode ``src`` to a constant-frame-rate H.264 copy at ``dst``.
+
+        Why: the editor maps time to frames assuming frame i sits at i / fps, which
+        only holds on a CFR stream; this copy is the input of both passes and later edits.
+        """
+        cmd = [
+            resolve_ffmpeg_bin(self.ffmpeg_bin),
+            "-y",
+            "-v", "error",
+            "-i", src,
+            "-map", "0:v:0",
+            "-map", "0:a:0?",
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", str(SOURCE_VIDEO_CRF),
+            "-pix_fmt", "yuv420p",
+            "-r", f"{fps:.6f}",
+            "-fps_mode", "cfr",
+            "-c:a", "copy",
+            "-movflags", "+faststart",
+            dst,
+        ]
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=600)
+        if res.returncode != 0:
+            stderr_tail = (res.stderr or "")[-FFMPEG_ERROR_TAIL_CHARS:].strip()
+            raise InvalidInputFileError(
+                f"Cannot convert the video to a constant frame rate: {stderr_tail}"
+            )
 
     def _make_tracker(self, fps: float, floor: float, track_low_thresh: float):
         """A fresh tracker for one video (no IDs carried over from the previous job).
 
         Default ByteTrack settings for redaction: the class floor starts and keeps tracks, a 2-second buffer and
-        match_thresh 0.75 keep IDs through camera shake. Any other configured tracker YAML is used as is.
+        match_thresh 0.75 keep IDs through camera shake, and fuse_score is off so matching is by overlap alone.
+        Why no fuse_score: it multiplies overlap by confidence, so at Max privacy thresholds (boxes around 0.2) even a
+        box that did not move cannot match its own track, and every frame started a new one (8,694 one-frame tracks on
+        a 33 s dashcam clip). Any other configured tracker YAML is used as is.
         """
         from ultralytics.trackers.track import TRACKER_MAP
         from ultralytics.utils import YAML, IterableSimpleNamespace
@@ -1464,7 +1726,7 @@ class VideoRedactProcessor(BaseProcessor):
                 "track_low_thresh": track_low_thresh,
                 "track_buffer": max(60, round(fps * 2)),
                 "match_thresh": 0.75,
-                "fuse_score": True,
+                "fuse_score": False,
             }
         else:
             cfg = YAML.load(check_yaml(self.tracker_config))
@@ -1478,6 +1740,11 @@ class VideoRedactProcessor(BaseProcessor):
         The tracker only reports confirmed tracks, so a new object's first frame and a detection that does not join
         a track would be lost (Ultralytics' model.track() drops them). Here they come back with no ID, and the
         caller keeps them if they reach their class threshold. Rows are (xyxy, track_id or None, conf, cls).
+
+        ByteTrack assigns a new track its ID on the object's first frame but keeps it unconfirmed until it matches
+        again, so the confirmed output alone would miss that frame and the caller would give it a stand-in ID;
+        the object would then show up as two overlapping tracks. To avoid that, the tracks created on this frame
+        are reported too, with the ID ByteTrack will keep using.
         """
         tracks = tracker.update(det, frame)
         rows = []
@@ -1485,6 +1752,15 @@ class VideoRedactProcessor(BaseProcessor):
         for t in tracks:
             rows.append(([float(v) for v in t[:4]], int(t[4]), float(t[5]), int(t[6])))
             used.add(int(t[7]))
+        for track in getattr(tracker, "tracked_stracks", []):
+            if track.is_activated or track.start_frame != tracker.frame_id:
+                continue
+            r = track.result
+            idx = int(r[7])
+            if idx in used:
+                continue
+            rows.append(([float(v) for v in r[:4]], int(r[4]), float(r[5]), int(r[6])))
+            used.add(idx)
         for i in range(len(det)):
             if i not in used:
                 rows.append((det.xyxy[i].tolist(), None, float(det.conf[i]), int(det.cls[i])))
@@ -1642,7 +1918,7 @@ class VideoRedactProcessor(BaseProcessor):
         output_video_path: str,
         audio_path: Optional[str],
         metadata: VideoMetadata,
-        track_mgr: TrackManager,
+        boxes_for_frame: Callable[[int], List[List[int]]],
         crf: int,
         style: str,
         strength: int,
@@ -1679,7 +1955,7 @@ class VideoRedactProcessor(BaseProcessor):
                     break
 
                 # Retrieve all active redaction boxes for this frame
-                active_boxes = track_mgr.get_active_redactions(frame_idx)
+                active_boxes = boxes_for_frame(frame_idx)
                 for box in active_boxes:
                     x1, y1, x2, y2 = box
                     w_box = x2 - x1

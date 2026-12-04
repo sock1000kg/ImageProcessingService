@@ -6,6 +6,7 @@ import { config, uploadLimitLabel } from "../config";
 import { ALLOWED_IMAGE_MIME_TYPES } from "../media-types";
 import { badRequest, notFound, payloadTooLarge } from "../errors";
 import { redactionStyleSchema } from "./batch-config.dto";
+import { RedactionStyle } from "../types";
 
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -214,29 +215,50 @@ export function validateUploadFiles(options: {
 }
 
 /**
+ * Schema for bounding box coordinates in original-media pixels: [x1, y1, x2, y2] with x1 < x2 and y1 < y2.
+ */
+export const boxSchema = z
+  .tuple([z.number(), z.number(), z.number(), z.number()])
+  .refine(
+    ([x1, y1, x2, y2]) =>
+      Number.isFinite(x1) && Number.isFinite(y1) && Number.isFinite(x2) && Number.isFinite(y2) && x1 < x2 && y1 < y2,
+    {
+      message: "Box coordinates must be finite numbers with x1 < x2 and y1 < y2",
+    },
+  );
+
+/**
  * Schema for user-drawn bounding box coordinates in original-image pixels.
  * Coordinates must be finite numbers satisfying x1 < x2 and y1 < y2.
  */
 export const addedBoxSchema = z
   .object({
-    box: z
-      .tuple([z.number(), z.number(), z.number(), z.number()])
-      .refine(
-        ([x1, y1, x2, y2]) =>
-          Number.isFinite(x1) &&
-          Number.isFinite(y1) &&
-          Number.isFinite(x2) &&
-          Number.isFinite(y2) &&
-          x1 < x2 &&
-          y1 < y2,
-        {
-          message: "Box coordinates must be finite numbers with x1 < x2 and y1 < y2",
-        },
-      ),
+    box: boxSchema,
   })
   .strict();
 
 export type AddedBox = z.infer<typeof addedBoxSchema>;
+
+/**
+ * Validates that an explicit strength falls within the allowed Contract §2 range for the requested style.
+ */
+export function refineStrengthRange(val: { style?: RedactionStyle; strength?: number }, ctx: z.RefinementCtx): void {
+  if (val.style !== undefined && val.strength !== undefined) {
+    if (val.style === "blur" && (val.strength < 1 || val.strength > 50)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Strength for blur style must be between 1 and 50",
+        path: ["strength"],
+      });
+    } else if (val.style === "pixelate" && (val.strength < 3 || val.strength > 32)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Strength for pixelate style must be between 3 and 32",
+        path: ["strength"],
+      });
+    }
+  }
+}
 
 /**
  * Validation schema for POST /api/jobs/:id/edit request bodies.
@@ -253,22 +275,91 @@ export const editJobBodySchema = z
     padding: z.number().min(0).max(0.5).optional(),
   })
   .strict()
+  .superRefine(refineStrengthRange);
+
+export type EditJobInput = z.infer<typeof editJobBodySchema>;
+
+// Same cap as image addedBoxes to keep edit payloads and render work bounded.
+export const MAX_CUSTOM_TRACKS = 50;
+// One keyframe every 0.3 s over the longest allowed 60 s video; bounds the command size.
+export const MAX_KEYFRAMES_PER_TRACK = 200;
+// Far above the hundreds of tracks a street video has; bounds the request.
+export const MAX_REDACT_TRACK_IDS = 5000;
+
+/**
+ * Schema for a user-drawn keyframed box track in video-render requests per Contract §2D.
+ *
+ * Why superRefine: Enforces strictly increasing keyframe timestamps and endMs >= last keyframe ms
+ * so linear interpolation in the Engine always has a well-ordered timeline.
+ */
+export const customTrackSchema = z
+  .object({
+    keyframes: z
+      .array(
+        z
+          .object({
+            ms: z.number().int().nonnegative(),
+            box: boxSchema,
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(MAX_KEYFRAMES_PER_TRACK),
+    endMs: z.number().int().nonnegative(),
+  })
+  .strict()
   .superRefine((val, ctx) => {
-    if (val.style !== undefined && val.strength !== undefined) {
-      if (val.style === "blur" && (val.strength < 1 || val.strength > 50)) {
+    for (let i = 1; i < val.keyframes.length; i++) {
+      if (val.keyframes[i].ms <= val.keyframes[i - 1].ms) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: "Strength for blur style must be between 1 and 50",
-          path: ["strength"],
+          message: "Keyframe ms values must be strictly increasing",
+          path: ["keyframes", i, "ms"],
         });
-      } else if (val.style === "pixelate" && (val.strength < 3 || val.strength > 32)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "Strength for pixelate style must be between 3 and 32",
-          path: ["strength"],
-        });
+        break;
       }
+    }
+    const lastMs = val.keyframes[val.keyframes.length - 1]?.ms;
+    if (lastMs !== undefined && val.endMs < lastMs) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "endMs must be greater than or equal to the last keyframe ms",
+        path: ["endMs"],
+      });
     }
   });
 
-export type EditJobInput = z.infer<typeof editJobBodySchema>;
+/**
+ * Validation schema for POST /api/jobs/:id/edit-video request bodies per Contract §2D.
+ *
+ * Why strict schema: Rejects unexpected fields while enforcing track/keyframe bounds and Contract §2 strength ranges.
+ */
+export const editVideoBodySchema = z
+  .object({
+    redactTrackIds: z.array(z.number().int().nonnegative()).max(MAX_REDACT_TRACK_IDS),
+    customTracks: z.array(customTrackSchema).max(MAX_CUSTOM_TRACKS).default([]),
+    // The editor's Unredact boxes, stored only so Edit mode can show them again; the Engine never sees them because
+    // the tracks they turn off are already left out of redactTrackIds.
+    unredactTracks: z.array(customTrackSchema).max(MAX_CUSTOM_TRACKS).default([]),
+    style: redactionStyleSchema.optional(),
+    strength: z.number().int().positive().optional(),
+    padding: z.number().min(0).max(0.5).optional(),
+  })
+  .strict()
+  .superRefine(refineStrengthRange);
+
+export type EditVideoJobInput = z.infer<typeof editVideoBodySchema>;
+
+/**
+ * Body of PATCH /api/jobs/:id/review: mark the job reviewed or not, and/or replace its ticked (reviewed) video tracks.
+ * At least one of the two is required.
+ */
+export const jobReviewBodySchema = z
+  .object({
+    reviewed: z.boolean().optional(),
+    reviewedTrackIds: z.array(z.number().int().nonnegative()).max(MAX_REDACT_TRACK_IDS).optional(),
+  })
+  .strict()
+  .refine((body) => body.reviewed !== undefined || body.reviewedTrackIds !== undefined, {
+    message: "reviewed or reviewedTrackIds is required",
+  });

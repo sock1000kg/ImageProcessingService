@@ -222,6 +222,11 @@ describe("Media Library Backend Unit Tests (Task 36)", () => {
   });
 
   describe("DELETE /api/jobs/:id (deleteJobById)", () => {
+    // deleteJobById refuses while an edit of the job is running; none is running in these tests.
+    beforeEach(() => {
+      vi.spyOn(jobRepository, "getActiveEditJob").mockResolvedValue(null);
+    });
+
     it("throws 404 NOT_FOUND if job does not exist or user is not owner", async () => {
       vi.spyOn(jobRepository, "getJobOwnedByUser").mockResolvedValue(null);
 

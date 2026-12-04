@@ -85,6 +85,47 @@ export function stageCoordsToPixelBox(
   return percentToBox(percent, naturalSize.width, naturalSize.height);
 }
 
+/** The part of a drawn box a pointer drag moves: the whole box, or one edge or corner. */
+export type BoxHandle = "move" | "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+/**
+ * Applies a pointer drag of `dx`/`dy` natural pixels to `box` for the handle being dragged.
+ *
+ * Why: shared by the image and video editors so both move and resize boxes the same way. A move keeps the
+ * box's size and slides it inside the image; an edge stops at the image border and at `minSize` from the
+ * opposite edge, so the edges can never cross. Returns rounded whole-pixel coordinates.
+ */
+export function adjustBox(
+  box: [number, number, number, number],
+  handle: BoxHandle,
+  dx: number,
+  dy: number,
+  naturalSize: { width: number; height: number },
+  minSize: number,
+): [number, number, number, number] {
+  const [x1, y1, x2, y2] = box;
+  const maxX = naturalSize.width;
+  const maxY = naturalSize.height;
+
+  if (handle === "move") {
+    const width = x2 - x1;
+    const height = y2 - y1;
+    const nextX1 = Math.max(0, Math.min(maxX - width, x1 + dx));
+    const nextY1 = Math.max(0, Math.min(maxY - height, y1 + dy));
+    return [Math.round(nextX1), Math.round(nextY1), Math.round(nextX1 + width), Math.round(nextY1 + height)];
+  }
+
+  let nextX1 = x1;
+  let nextY1 = y1;
+  let nextX2 = x2;
+  let nextY2 = y2;
+  if (handle.includes("w")) nextX1 = Math.max(0, Math.min(x2 - minSize, x1 + dx));
+  if (handle.includes("e")) nextX2 = Math.min(maxX, Math.max(x1 + minSize, x2 + dx));
+  if (handle.includes("n")) nextY1 = Math.max(0, Math.min(y2 - minSize, y1 + dy));
+  if (handle.includes("s")) nextY2 = Math.min(maxY, Math.max(y1 + minSize, y2 + dy));
+  return [Math.round(nextX1), Math.round(nextY1), Math.round(nextX2), Math.round(nextY2)];
+}
+
 export interface ImageStageProps {
   naturalWidth?: number;
   naturalHeight?: number;

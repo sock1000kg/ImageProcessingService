@@ -54,6 +54,21 @@ describe("batch report review state", () => {
     expect(report.reviewDetections).toHaveLength(3);
   });
 
+  it("a job the user marked reviewed no longer needs review but keeps its reasons", () => {
+    const report = toReportResponse(batchInput() as never, [
+      reportInput(
+        { detections: [{ label: "face", confidence: 0.41, redacted: true, lowConfidence: true }] },
+        "COMPLETED",
+        { reviewedAt: new Date("2026-10-31T00:00:00Z") },
+      ) as never,
+    ]);
+
+    expect(report.images[0]?.needsReview).toBe(false);
+    expect(report.images[0]?.reviewed).toBe(true);
+    expect(report.images[0]?.reviewReasons).toEqual(["Low confidence"]);
+    expect(report.reviewImages).toHaveLength(0);
+  });
+
   it("does not mark review when similarity is absent and keeps empty detections empty", () => {
     const report = toReportResponse(batchInput() as never, [reportInput({ detections: [] }) as never]);
 
@@ -197,6 +212,8 @@ describe("advanced batch report features (Task 30)", () => {
     expect(report.reviewDetections[1]?.reviewNotes.join(" ")).toMatch(/0:06.0–0:07.0/);
     expect(report.reviewDetections[1]?.reviewReasons).toEqual(["Possible redaction gap"]);
     expect(report.reviewDetections[0]?.reviewNotes.join(" ")).toMatch(/low confidence at 0:02.0–0:03.0/);
+    // The review list jumps to where the flagged stretch starts, not to the track's start or best frame.
+    expect(report.reviewDetections.map((detection) => detection.flaggedStartMs)).toEqual([2000, 6000]);
   });
 
   it("handles whitelist people summary: one person in 2 images and one in none", () => {

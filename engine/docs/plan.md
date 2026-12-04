@@ -93,12 +93,14 @@ event đúng contract, registry processor theo pool và lazy-load YOLO. Model `y
   | Chế độ | Model | Ngưỡng mặt | Ngưỡng biển số |
   | --- | --- | --- | --- |
   | `fast` (Mặc định) | `yolo26n-1280-e5-dashcam.pt` (trước 20/11: `yolo26n-1280-e20-crowd.pt`) | 0.17 | 0.11 |
-  | `max_privacy` | `yolo26s-1280-e5-dashcam.pt` (trước 20/11: `yolo26s-1280-e5-plates-frozen-x3.pt`) | 0.06 | 0.05 |
+  | `max_privacy` | `yolo26s-1280-e5-dashcam.pt` (trước 20/11: `yolo26s-1280-e5-plates-frozen-x3.pt`) | 0.08 (trước 04/12: 0.06; nâng để precision mặt không thấp hơn deface) | 0.05 |
 
   Ngưỡng theo class trong `processors/image_redact.py`: `model.predict(conf=` ngưỡng thấp nhất `)`, rồi lọc từng box theo ngưỡng của class đó (label đã có trong vòng lặp). Worker chỉ nạp model mà job cần, lúc dùng lần đầu, giữ một model và đổi khi job sau dùng chế độ khác (nạp lại ~1-2 s); giữ RAM luôn <= 1.5 GB. `resultSummary.model` ghi model và ngưỡng thật đã chạy. Image engine cần Ultralytics >= 8.4 (YOLO26).
-- [ ] **[Should]** **[Đổi contract]** **[Cần Web]** Event COMPLETED của video không được vượt giới hạn message của NATS. 20/11: `test1.mp4` (Max privacy, lab) xử lý xong và đã upload `result.mp4`, nhưng event COMPLETED (`resultSummary.tracks`, ~275 byte mỗi track) vượt `max_payload` mặc định 1 MB → `INTERNAL_WORKER_ERROR: nats: maximum payload exceeded`. Tạm thời Infra đã nâng `max_payload` lên 8 MB (`infra/app/nats/values.yaml`). Cần làm:
+- [x] **[Should]** **[Đổi contract]** **[Cần Web]** Event COMPLETED của video không được vượt giới hạn message của NATS. 20/11: `test1.mp4` (Max privacy, lab) xử lý xong và đã upload `result.mp4`, nhưng event COMPLETED (`resultSummary.tracks`, ~275 byte mỗi track) vượt `max_payload` mặc định 1 MB → `INTERNAL_WORKER_ERROR: nats: maximum payload exceeded`. Tạm thời Infra đã nâng `max_payload` lên 8 MB (`infra/app/nats/values.yaml`). Cần làm:
   - Worker ghi `resultSummary` thành file JSON trên MinIO (cạnh `result.mp4`); event COMPLETED chỉ mang key của file đó. Backend đọc file khi nhận event. Sửa contract §3 B2.
+    - _03/12:_ danh sách track nằm trong `tracks.json.gz` (file box theo khung dùng cho sửa video, contract §2B); event chỉ còn `counts` và `tracksKey`, Backend đọc file và lưu track vào `resultSummary.tracks` (§3 B2). Compose local cũng đặt `max_payload` 8 MB như lab.
   - Lỗi publish "maximum payload exceeded" là lỗi vĩnh viễn: báo FAILED ngay, không NAK. Hiện worker coi là lỗi tạm thời, xử lý lại cả video 3 lần (~2 giờ mỗi lần) rồi mới FAILED.
+    - _Đã làm (`bfc2590`):_ worker báo FAILED `INTERNAL_WORKER_ERROR` ngay một lần.
 
 ---
 

@@ -1,7 +1,7 @@
 /**
  * HTTP client API layer communicating with the backend REST endpoints.
  */
-import { Batch, BatchListResponse, BatchReport, FaceListItem, Job } from "./types";
+import { Batch, BatchListResponse, BatchReport, CustomTrack, FaceListItem, Job, TrackBoxesFile } from "./types";
 import { getAccessToken, refreshAccessToken } from "./auth";
 
 /**
@@ -506,6 +506,55 @@ export interface EditJobBody {
 export function editJob(id: string, body: EditJobBody): Promise<{ job: Job }> {
   return request(`/api/jobs/${id}/edit`, {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+/**
+ * Fetches the per-frame track bounding boxes file for a completed video job.
+ *
+ * Why: Loaded once when entering video Edit mode so the player can overlay boxes on every frame.
+ */
+export function getJobTrackBoxes(id: string): Promise<TrackBoxesFile> {
+  return request(`/api/jobs/${id}/tracks`);
+}
+
+/**
+ * Request payload for POST /api/jobs/:id/edit-video.
+ */
+export interface EditVideoJobBody {
+  redactTrackIds: number[];
+  customTracks?: CustomTrack[];
+  /** The editor's Unredact boxes; stored with the job so they come back when Edit opens again. */
+  unredactTracks?: CustomTrack[];
+  style?: "blur" | "pixelate" | "blackout";
+  strength?: number;
+  padding?: number;
+}
+
+/**
+ * Enqueues an edited video re-render job replacing this completed video with updated track selections or style.
+ *
+ * Why: Allows users to turn individual tracks on/off and adjust redaction style without re-running AI detection.
+ */
+export function editVideoJob(id: string, body: EditVideoJobBody): Promise<{ job: Job }> {
+  return request(`/api/jobs/${id}/edit-video`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+/**
+ * Saves a finished job's review marks: `reviewed` for the whole job, `reviewedTrackIds` for a video's ticked tracks.
+ */
+export function setJobReview(
+  id: string,
+  body: { reviewed?: boolean; reviewedTrackIds?: number[] },
+): Promise<{ job: Job }> {
+  return request(`/api/jobs/${id}/review`, {
+    method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });

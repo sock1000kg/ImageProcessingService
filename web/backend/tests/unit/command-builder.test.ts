@@ -144,6 +144,6 @@ describe("Command Builder and Extension Mapping (§2A & §5)", () => {
     });
 
     expect(command.params.detection).toEqual({ mode: "max_privacy" });
-    expect(command.params.confidenceThresholds).toEqual({ face: 0.06, plate: 0.05 });
+    expect(command.params.confidenceThresholds).toEqual({ face: 0.08, plate: 0.05 });
   });
 });

@@ -20,6 +20,7 @@ import { Batch, BatchReport as Report, Detection, Job } from "../src/types";
 vi.mock("../src/hooks/usePresignedUrl", () => ({
   usePresignedUrl: vi.fn((path?: string | null) => ({
     url: path ? "http://localhost:9000/mock.jpg" : null,
+    forPath: path ?? null,
     loading: false,
     error: false,
   })),

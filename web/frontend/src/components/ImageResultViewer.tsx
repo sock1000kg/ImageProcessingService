@@ -5,16 +5,20 @@
  * an interactive editor to toggle detections, draw custom redactions, and re-render without re-running AI.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowSquareOutIcon, DownloadSimpleIcon, TrashIcon } from "@phosphor-icons/react";
+import { ArrowSquareOutIcon, DownloadSimpleIcon } from "@phosphor-icons/react";
 import { Detection, Job, ReviewReason } from "../types";
 import { usePresignedUrl } from "../hooks/usePresignedUrl";
 import { editJob, EditJobBody, request } from "../api";
 import { formatJobErrorMessage } from "../utils/format";
 import { drawRedaction } from "../redaction-draw";
+import { MIN_DRAWN_BOX_PX } from "../video-tracks";
 import { DetectionList } from "./DetectionList";
+import { EditableBox } from "./ui/EditableBox";
 import { boxToPercent, ImageStage, stageCoordsToPixelBox } from "./ui/ImageStage";
 import { StatusBadge } from "./ui/StatusBadge";
-import { DEFAULT_FORM_CONFIG } from "./RedactionConfigForm";
+import { ReviewedCheckbox } from "./ui/ReviewedCheckbox";
+import { useJobReview } from "../hooks/useJobReview";
+import { DEFAULT_FORM_CONFIG, editRedactionDefaults } from "./RedactionConfigForm";
 import {
   REDACTION_STRENGTH_RANGES,
   RedactionPaddingSlider,
@@ -89,6 +93,7 @@ export function ImageResultViewer({
   onError,
   addBoxHandlerRef,
 }: ImageResultViewerProps) {
+  const review = useJobReview(job, onRefresh, onError);
   // Why 0: the original stays hidden until the user drags, so opening an image never reveals faces.
   const [split, setSplit] = useState(0);
   const [showBoxes, setShowBoxes] = useState(false);
@@ -101,6 +106,7 @@ export function ImageResultViewer({
   const [isEditing, setIsEditing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [addedBoxes, setAddedBoxes] = useState<Array<{ box: [number, number, number, number] }>>([]);
+  const [selectedAddedIndex, setSelectedAddedIndex] = useState<number | null>(null);
   const [redactIndices, setRedactIndices] = useState<Set<number>>(new Set());
   const [editStyle, setEditStyle] = useState<RedactionStyle>("blur");
   const [editStrength, setEditStrength] = useState<number>(REDACTION_STRENGTH_RANGES.blur.default);
@@ -117,6 +123,7 @@ export function ImageResultViewer({
     setNaturalSize(null);
     setIsEditing(false);
     setAddedBoxes([]);
+    setSelectedAddedIndex(null);
     setDragStart(null);
     setDragCurrent(null);
     setIsDraggingSlider(false);
@@ -130,25 +137,13 @@ export function ImageResultViewer({
         initialIndices.add(idx);
       }
     });
-    const rawStyle = batchConfig?.style;
-    const style: RedactionStyle =
-      rawStyle === "pixelate" || rawStyle === "blackout" || rawStyle === "blur" ? rawStyle : "blur";
-    const range = style === "pixelate" ? REDACTION_STRENGTH_RANGES.pixelate : REDACTION_STRENGTH_RANGES.blur;
-    const strength =
-      typeof batchConfig?.strength === "number" && !Number.isNaN(batchConfig.strength)
-        ? Math.min(range.max, Math.max(range.min, Math.round(batchConfig.strength)))
-        : range.default;
-    // Why: Clamp or fallback padding according to Engine Contract §2 bounds (0 to 0.5)
-    const padding =
-      typeof batchConfig?.padding === "number" && batchConfig.padding >= 0 && batchConfig.padding <= 0.5
-        ? batchConfig.padding
-        : DEFAULT_FORM_CONFIG.padding;
-    return { initialIndices, style, strength, padding };
+    return { initialIndices, ...editRedactionDefaults(batchConfig) };
   }, [detections, batchConfig]);
 
   const handleStartEdit = () => {
     setRedactIndices(new Set(initialValues.initialIndices));
     setAddedBoxes([]);
+    setSelectedAddedIndex(null);
     setEditStyle(initialValues.style);
     setEditStrength(initialValues.strength);
     setEditPadding(initialValues.padding);
@@ -158,6 +153,7 @@ export function ImageResultViewer({
   const handleCancel = () => {
     setIsEditing(false);
     setAddedBoxes([]);
+    setSelectedAddedIndex(null);
     setDragStart(null);
     setDragCurrent(null);
     setIsDraggingSlider(false);
@@ -166,6 +162,16 @@ export function ImageResultViewer({
     setEditStrength(initialValues.strength);
     setEditPadding(initialValues.padding);
   };
+
+  // Escape deselects only while editing, matching the video editor, so a stray key elsewhere changes nothing.
+  useEffect(() => {
+    if (!isEditing) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelectedAddedIndex(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isEditing]);
 
   const hasChanges = useMemo(() => {
     if (addedBoxes.length > 0) return true;
@@ -191,10 +197,13 @@ export function ImageResultViewer({
     });
   };
 
+  /**
+   * Adds a drawn box in image pixels, ignoring accidental clicks smaller than a few pixels.
+   * Why: a tiny drag must not become an invisible box, and the video editor uses the same minimum.
+   */
   const handleAddBox = (box: [number, number, number, number]) => {
     const [x1, y1, x2, y2] = box;
-    // Ignore boxes smaller than a few pixels
-    if (x2 - x1 >= 5 && y2 - y1 >= 5) {
+    if (x2 - x1 >= MIN_DRAWN_BOX_PX && y2 - y1 >= MIN_DRAWN_BOX_PX) {
       setAddedBoxes((prev) => [...prev, { box: [x1, y1, x2, y2] }]);
     }
   };
@@ -205,8 +214,18 @@ export function ImageResultViewer({
     }
   }, [addBoxHandlerRef]);
 
+  /**
+   * Removes a drawn box and keeps the selection pointing at the same box, or clears it.
+   * Why: after a delete the selection must not silently move to a different box.
+   */
   const handleRemoveAddedBox = (index: number) => {
     setAddedBoxes((prev) => prev.filter((_, i) => i !== index));
+    setSelectedAddedIndex((prev) => {
+      if (prev === null) return null;
+      if (prev === index) return null;
+      if (prev > index) return prev - 1;
+      return prev;
+    });
   };
 
   const handleApply = async () => {
@@ -334,8 +353,13 @@ export function ImageResultViewer({
 
   const isOverlayVisible = isEditing || showBoxes || hoveredIndex !== null;
 
+  /**
+   * Starts a draw or slider drag and first deselects any drawn box.
+   * Why: pointer-down on empty draw space means the user wants to draw or compare, not keep editing a box.
+   */
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isEditing || e.button !== 0) return;
+    setSelectedAddedIndex(null);
     const target = e.currentTarget;
     const rect = target.getBoundingClientRect();
     const x = rect.width > 0 ? e.clientX - rect.left : e.clientX;
@@ -405,7 +429,7 @@ export function ImageResultViewer({
           <h3>{job.originalFilename}</h3>
           {reviewReasons.length > 0 && (
             <div className="review-reasons">
-              <StatusBadge variant="pill" label="Needs review" />
+              {!review.reviewed && <StatusBadge variant="pill" label="Needs review" />}
               {reviewReasons.map((reason) => (
                 <small key={reason}>{reason}</small>
               ))}
@@ -417,6 +441,9 @@ export function ImageResultViewer({
             <button type="button" className="secondary-button" onClick={() => onRetry(job)}>
               Retry job
             </button>
+          )}
+          {job.status === "COMPLETED" && reviewReasons.length > 0 && !isEditing && (
+            <ReviewedCheckbox checked={review.reviewed} onChange={review.setReviewed} />
           )}
           {job.status === "COMPLETED" && !isEditing && (
             <button type="button" className="primary-button" onClick={handleStartEdit}>
@@ -559,6 +586,9 @@ export function ImageResultViewer({
                       variantClass = "detection-box-whitelisted";
                     }
 
+                    // In Edit mode the tag and checkbox of one box covered the box under it, so nothing sits on top
+                    // now: the box itself is the checkbox, hovering (on the image or in the list) raises it above
+                    // the others, and the list's checkbox can still reach a box that is fully covered.
                     return (
                       <div
                         key={`box-${index}`}
@@ -569,25 +599,50 @@ export function ImageResultViewer({
                           width: `${width}%`,
                           height: `${height}%`,
                         }}
+                        role={isEditing ? "checkbox" : undefined}
+                        aria-checked={isEditing ? isChecked : undefined}
+                        aria-label={isEditing ? `Redact box #${index + 1}` : undefined}
+                        tabIndex={isEditing ? 0 : undefined}
                         data-testid={`detection-box-${index}`}
+                        onClick={isEditing ? () => handleToggleRedact(index) : undefined}
+                        onKeyDown={
+                          isEditing
+                            ? (e) => {
+                                if (e.key === " " || e.key === "Enter") {
+                                  e.preventDefault();
+                                  handleToggleRedact(index);
+                                }
+                              }
+                            : undefined
+                        }
+                        onMouseEnter={isEditing ? () => setHoveredIndex(index) : undefined}
+                        onMouseLeave={isEditing ? () => setHoveredIndex(null) : undefined}
                       >
                         <span className="detection-box-label">#{index + 1}</span>
-                        {isEditing && (
-                          <label className="choice detection-box-toggle" onClick={(e) => e.stopPropagation()}>
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              onChange={() => handleToggleRedact(index)}
-                              aria-label={`Redact box #${index + 1}`}
-                            />
-                          </label>
-                        )}
                       </div>
                     );
                   })}
 
                   {isEditing &&
                     addedBoxes.map((item, addedIndex) => {
+                      if (selectedAddedIndex === addedIndex) {
+                        return (
+                          <EditableBox
+                            key={`added-box-${addedIndex}`}
+                            box={item.box}
+                            naturalSize={effectiveSize}
+                            label={`+${addedIndex + 1}`}
+                            ariaLabel={`Drawn box ${addedIndex + 1}`}
+                            onChange={(box) =>
+                              setAddedBoxes((prev) =>
+                                prev.map((entry, i) => (i === addedIndex ? { ...entry, box } : entry)),
+                              )
+                            }
+                            onDelete={() => handleRemoveAddedBox(addedIndex)}
+                            deleteLabel={`Remove drawn box ${addedIndex + 1}`}
+                          />
+                        );
+                      }
                       const { left, top, width, height } = boxToPercent(
                         item.box,
                         effectiveSize.width,
@@ -603,20 +658,19 @@ export function ImageResultViewer({
                             width: `${width}%`,
                             height: `${height}%`,
                           }}
+                          role="button"
+                          aria-label={`Select drawn box ${addedIndex + 1}`}
+                          tabIndex={0}
                           data-testid={`added-box-${addedIndex}`}
+                          onClick={() => setSelectedAddedIndex(addedIndex)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              setSelectedAddedIndex(addedIndex);
+                            }
+                          }}
                         >
                           <span className="detection-box-label">+{addedIndex + 1}</span>
-                          <button
-                            type="button"
-                            className="delete-item-button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRemoveAddedBox(addedIndex);
-                            }}
-                            aria-label={`Remove drawn box ${addedIndex + 1}`}
-                          >
-                            <TrashIcon aria-hidden />
-                          </button>
                         </div>
                       );
                     })}
@@ -697,6 +751,8 @@ export function ImageResultViewer({
         onToggleRedact={handleToggleRedact}
         addedBoxes={addedBoxes}
         onRemoveAddedBox={handleRemoveAddedBox}
+        selectedAddedIndex={selectedAddedIndex}
+        onSelectAddedBox={setSelectedAddedIndex}
       />
     </div>
   );

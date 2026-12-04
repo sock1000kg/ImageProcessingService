@@ -539,7 +539,7 @@ describe("Job Edit Unit Tests (Task 91)", () => {
       ).rejects.toMatchObject({ status: 409, code: "JOB_NOT_EDITABLE" });
     });
 
-    it("returns active running edit row if second edit is called while one is already running", async () => {
+    it("refuses a second edit with 409 JOB_ACTIVE while one is already running", async () => {
       const activeRunningEdit = {
         id: "active-edit-id",
         batchId,
@@ -561,16 +561,18 @@ describe("Job Edit Unit Tests (Task 91)", () => {
       vi.spyOn(jobRepository, "getJobOwnedByUser").mockResolvedValue(completedJob as any);
       vi.spyOn(jobRepository, "getActiveEditJob").mockResolvedValue(activeRunningEdit as any);
       const copySpy = vi.spyOn(storage, "copyObject").mockResolvedValue();
+      const insertSpy = vi.spyOn(jobRepository, "insertEditJob").mockResolvedValue({} as any);
 
-      const result = await editJob(jobId, userId, {
-        redactIndices: [0],
-        addedBoxes: [],
-      });
+      await expect(
+        editJob(jobId, userId, {
+          redactIndices: [0],
+          addedBoxes: [],
+        }),
+      ).rejects.toMatchObject({ status: 409, code: "JOB_ACTIVE" });
 
-      expect(result.id).toBe("active-edit-id");
-      expect(result.status).toBe(JobStatus.PROCESSING);
       // Did not attempt to create another copy or job
       expect(copySpy).not.toHaveBeenCalled();
+      expect(insertSpy).not.toHaveBeenCalled();
     });
 
     it("returns 400 for out-of-range detection index", async () => {

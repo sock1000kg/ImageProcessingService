@@ -70,7 +70,7 @@ Mỗi mục theo format **Vấn đề → Lựa chọn → Quyết định → V
 | Chế độ | Mô hình | Ngưỡng mặt | Ngưỡng biển số |
 | :--- | :--- | :---: | :---: |
 | Fast | YOLO26n (e5-dashcam) | 0,17 | 0,11 |
-| Maximum privacy | YOLO26s (e5-dashcam), ngưỡng rất thấp | 0,06 | 0,05 |
+| Maximum privacy | YOLO26s (e5-dashcam), ngưỡng thấp | 0,08 | 0,05 |
 
 - **Cập nhật 20/11 (bước 8): huấn luyện thêm trên khung hình dashcam.** Bộ biển số dùng để huấn luyện và bộ benchmark ảnh
   đều là ảnh cận cảnh (biển rộng ~20% ảnh), trong khi biển trên dashcam chỉ ~2% khung hình. 468 khung dashcam được gán nhãn

@@ -8,6 +8,7 @@ import { RESULTS_BUCKET, storage, UPLOADS_BUCKET } from "../storage";
 import { buildAttachmentContentDisposition } from "../attachment";
 import { JobStatus } from "../generated/prisma/client";
 import { notFound } from "../errors";
+import { videoSourceKey } from "../domain";
 
 /**
  * Computes the download filename for a job result using the original filename's stem
@@ -80,6 +81,8 @@ export async function getJobResultPresignedUrl(
  * Why owner verification: Original images are unredacted and must remain strictly private to the owner.
  * Cross-tenant or nonexistent requests return 404.
  * Why private, no-store: Instructs intermediate proxies and browsers never to cache unredacted photos.
+ * Why the CFR copy: A variable-frame-rate video's editor frame times must match the frames the Engine rendered,
+ * which it produced from the copy; older jobs without a copy fall back to the upload.
  */
 export async function getJobOriginalPresignedUrl(
   id: string,
@@ -90,7 +93,9 @@ export async function getJobOriginalPresignedUrl(
     throw notFound("Job not found");
   }
 
-  return storage.presignGetUrl(UPLOADS_BUCKET, job.inputKey, {
+  const sourceKey = videoSourceKey(job.resultSummary);
+  const [bucket, key] = sourceKey ? [RESULTS_BUCKET, sourceKey] : [UPLOADS_BUCKET, job.inputKey];
+  return storage.presignGetUrl(bucket, key, {
     ttlSeconds: config.PRESIGN_PRIVATE_TTL_SECONDS,
     cacheControl: "private, no-store",
   });

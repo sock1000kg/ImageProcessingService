@@ -36,6 +36,8 @@
   --box-redacted: #5b9bff;
   --box-kept: #2bd27f;
   --box-review: #ffb020;
+  /* The box a jump points at: magenta, because blue (redacted), green (kept) and amber (review) are taken and blend in. */
+  --box-focus: #ff3df5;
   --box-ink: #0b0d10;
   --box-halo: #000000a6;
   --chip-bg: #000000b3;

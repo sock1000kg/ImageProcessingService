@@ -37,6 +37,10 @@ if (-not (Test-Path infra/.env)) { cp infra/.env.example infra/.env }
 docker compose -f infra/docker-compose.yaml up -d
 ```
 
+> **GPU (tuỳ chọn):** máy có GPU NVIDIA và NVIDIA container runtime thì thêm `-f infra/docker-compose.gpu.yaml` để video worker dùng GPU:
+> `docker compose -f infra/docker-compose.yaml -f infra/docker-compose.gpu.yaml --profile app up -d`.
+> Không có GPU thì bỏ file đó: Engine tự chạy CPU. Docker không có kiểu "dùng GPU nếu có"; xin GPU trên máy không có GPU thì container không khởi động được.
+
 ### Các dịch vụ được kích hoạt:
 * **NATS JetStream:** Cổng `4222` (client), cổng `8222` (dashboard kiểm tra `http://localhost:8222`).
   * Tự động tạo stream `IMAGE_JOBS` (consumer `image-workers`) và `JOB_EVENTS`.

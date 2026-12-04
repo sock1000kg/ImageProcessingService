@@ -24,7 +24,8 @@ config:
     port: 8222
 
   merge:
-    # default 1MB: a video job's COMPLETED event (one summary entry per track) went over it on a long Max privacy run
+    # Raised from the 1MB default when a video's COMPLETED event carried its track list. The list now lives in
+    # tracks.json.gz, so this is headroom only.
     max_payload: << 8MB >>
     # chart renders max_memory_store: 0 when memoryStore is disabled;
     # pin a small cap so a misconfigured stream cannot eat the RAM budget

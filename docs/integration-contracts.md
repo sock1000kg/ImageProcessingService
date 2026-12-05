@@ -25,7 +25,7 @@ Tất cả stream, consumer và bucket do **Infra tạo sẵn** (xem mục 4). A
 | Subject | Publisher | Subscriber | Mục đích |
 | :--- | :--- | :--- | :--- |
 | **`jobs.image`** | Backend | Image Worker Pool | Ẩn danh hoá **ảnh**: `image-redact`. Nhanh, nhiều job nhỏ. |
-| **`jobs.video`** | Backend | Video Worker Pool | Ẩn danh hoá **video**: `video-redact` (Phase 2). Nặng, chạy lâu (YOLO + ByteTrack + FFmpeg). |
+| **`jobs.video`** | Backend | Video Worker Pool | Ẩn danh hoá **video**: `video-redact` (Phase 2). Nặng, chạy lâu (YOLO + ByteTrack + FFmpeg). Che lại video đã xử lý: `video-render` (không chạy model). |
 | **`jobs.events`** | Worker Pool | Backend | Tiến trình (`PROCESSING`), hoàn thành (`COMPLETED`), thất bại (`FAILED`). |
 
 **Batch (bộ ảnh):** người dùng tải lên một bộ ảnh → Backend tạo một `batch` và **mỗi ảnh là một job riêng** (một message). Nhờ vậy KEDA thấy N message để scale, ảnh lỗi chỉ hỏng riêng nó và thử lại riêng. Batch chỉ tồn tại ở Backend (PostgreSQL). Worker không cần biết batch, chỉ trả `batchId` lại trong event nếu có.
@@ -37,7 +37,7 @@ Tất cả stream, consumer và bucket do **Infra tạo sẵn** (xem mục 4). A
 ### Các trường chung
 * `jobId` *(UUID v4)*: định danh job.
 * `batchId` *(UUID v4, tuỳ chọn)*: batch chứa job. Worker không dùng, chỉ trả lại trong event.
-* `type` *(string)*: `image-redact`, `video-redact`, `image-render` (Phase 2).
+* `type` *(string)*: `image-redact`, `video-redact`, `image-render`, `video-render` (Phase 2).
 * `input` / `output`: `{bucket, key}` trên MinIO (đường dẫn xem mục 5).
 * `params` *(object)*: cấu hình theo từng loại job (bên dưới).
 
@@ -98,6 +98,25 @@ Cùng `params` như `image-redact` (`redaction`, `output.quality` → CRF theo b
 * Theo dõi đối tượng (ByteTrack) để mỗi người/biển số là một **track** có `trackId`; vết che không nhấp nháy. Mất phát hiện vài khung trong một track thì nội suy box để vẫn che (giới hạn số khung nội suy do Engine chọn).
 * Vết che được giữ thêm khoảng 200 ms ở hai phía của mỗi chuỗi khung hình phát hiện (tránh lộ mặt khi đối tượng xuất hiện hoặc khuất sau vật cản); danh sách `tracks` và các khoảng thời gian (`startMs`, `endMs`, `gapRanges`, `lowConfidenceRanges`) vẫn chỉ báo cáo các phát hiện thực tế.
 * Whitelist so theo **track** (embedding của track, không phải từng khung).
+* Ngoài video kết quả, Engine lưu **file track** `tracks.json.gz` cùng thư mục với kết quả (mục 5). File này mang **danh sách track** (event COMPLETED không mang, vì một video đông người có thể có hàng nghìn track, vượt giới hạn message của NATS) và box của từng track trên từng khung, để Web xem lại và sửa video bằng `video-render` mà không chạy lại model. JSON nén gzip:
+  ```json
+  { "version": 1, "fps": 30.0, "width": 1920, "height": 1080,
+    "tracks": [
+      { "trackId": 1, "label": "face", "startMs": 0, "endMs": 4200, "maxConfidence": 0.93, "meanConfidence": 0.81,
+        "redacted": true, "whitelisted": false, "similarity": 0.21,
+        "bestFrameMs": 1200, "box": [34, 12, 120, 250],
+        "lowConfidenceRanges": [], "gapRanges": [],
+        "boxes": [[0, 34, 12, 120, 250], [1, 36, 12, 122, 251]] },
+      { "trackId": 3, "label": "face", "startMs": 9000, "endMs": 16000, "maxConfidence": 0.62, "meanConfidence": 0.44,
+        "redacted": true, "whitelisted": false, "similarity": 0.57,
+        "bestFrameMs": 12000, "box": [600, 90, 640, 140],
+        "lowConfidenceRanges": [[12000, 15000]], "gapRanges": [[15200, 15600]],
+        "boxes": [[270, 600, 90, 640, 140]] }
+    ] }
+  ```
+  * Một phần tử `tracks` = một người/biển số xuất hiện liên tục (theo `trackId`). Thời gian tính bằng ms từ đầu video. `box` + `bestFrameMs`: box ở khung có confidence cao nhất, để Web hiện ảnh thu nhỏ của track.
+  * `lowConfidenceRanges`: các đoạn track có confidence dưới `reviewThreshold` (vẫn được che). `gapRanges`: các đoạn track **mất phát hiện quá giới hạn nội suy**, tức có thể **không được che** trong đoạn đó (rủi ro lớn nhất của video). Trên mỗi track có thể có `whitelistRef` (khi khớp khuôn mặt allow list) và `plateText` (biển số xe nhận dạng được). `similarity` chỉ có khi batch có whitelist.
+  * `boxes`: mỗi phần tử là `[frameIdx, x1, y1, x2, y2]` (khung đánh số từ 0, pixel video, **trước** `padding`) trên **mọi** khung mà track được vẽ: khung phát hiện, khung nội suy và khung giữ thêm ~200 ms. Có cả track được whitelist (không che), để người dùng bật che lại được.
 * Tiến độ: event `PROCESSING` với `progress` = % số khung đã xử lý, tối đa ~1 event/2 giây.
 
 ### C. `image-render` (subject `jobs.image`, Phase 2 Should, đề xuất, chờ Engine xác nhận)
@@ -160,32 +179,53 @@ Mọi event có `jobId`, `status`, `progress` (0–100), `stage`, `timestamp`, v
 * `whitelistRef`: vị trí (từ 0) của ảnh mẫu trong `params.whitelist.faces` khớp với khuôn mặt này. Chỉ có khi `whitelisted: true`. Dùng để báo cáo "người X xuất hiện trong N ảnh". `similarity` (giá trị cao nhất so với các mẫu) có ở **mọi** khuôn mặt khi batch có whitelist, kể cả khuôn mặt không khớp, để Web biết khuôn mặt nào sát ngưỡng.
 * `model` cho biết model nào đã chạy (pretrained `yolov8n-oiv7` ở Phase 1, model fine-tune sau này), để báo cáo ghi rõ.
 
+### D. `video-render` (subject `jobs.video`, Phase 2)
+Che lại một video đã xử lý theo **lựa chọn của người dùng**, không chạy model. Dùng cho chế độ "Sửa" của video trên Web: bật/tắt che từng track, vẽ thêm box. Mỗi lần sửa là một job mới (`jobId` mới, kết quả ở key mới), như `image-render`.
+```json
+{
+  "jobId": "5e4f3a2b-1c0d-4e9f-8a7b-6c5d4e3f2a1b",
+  "batchId": "0f1e2d3c-4b5a-4697-8877-665544332211",
+  "type": "video-render",
+  "input":  { "bucket": "uploads", "key": "0f1e2d3c-4b5a-4697-8877-665544332211/a1b2c3d4-5678-40ab-8def-112233445566/input.mp4" },
+  "output": { "bucket": "results", "key": "0f1e2d3c-4b5a-4697-8877-665544332211/5e4f3a2b-1c0d-4e9f-8a7b-6c5d4e3f2a1b/result.mp4" },
+  "params": {
+    "redaction": { "style": "blur", "strength": 15, "padding": 0.1 },
+    "output": { "quality": "high" },
+    "tracks": { "bucket": "results", "key": "0f1e2d3c-4b5a-4697-8877-665544332211/a1b2c3d4-5678-40ab-8def-112233445566/tracks.json.gz" },
+    "redactTrackIds": [1, 3],
+    "customTracks": [
+      { "keyframes": [ { "ms": 2000, "box": [100, 80, 160, 150] }, { "ms": 4000, "box": [300, 90, 360, 160] } ], "endMs": 5500 }
+    ]
+  }
+}
+```
+* `input` là `sourceKey` (bucket `results`) nếu job có, ngược lại là video gốc. `tracks` là file box theo khung của job `video-redact` ban đầu (`tracksKey` trong kết quả của nó); mọi lần sửa sau đều dùng lại file này.
+* `redactTrackIds`: các track được che (danh sách rỗng được). Track không có trong danh sách thì không che, kể cả track model đã che. Id không có trong file thì bỏ qua.
+* `customTracks`: box người dùng vẽ, kiểu keyframe như CVAT. `keyframes` (ít nhất 1, `ms` tăng dần, mỗi keyframe rơi vào một khung khác nhau): box trượt tuyến tính giữa hai keyframe liền nhau và giữ nguyên box cuối tới `endMs` (≥ `ms` của keyframe cuối). Box theo pixel video, **trước** `padding`; box ngoài biên thì cắt vào trong như `image-render`. `ms` đổi sang khung bằng `round(ms × fps / 1000)`.
+* `params` sai (keyframe không tăng dần, `endMs` nhỏ hơn keyframe cuối, box rỗng/sai) → `INVALID_INPUT_FILE`. File `tracks` không tồn tại → `INVALID_INPUT_FILE`; MinIO tạm lỗi → thử lại như lỗi tải input (`STORAGE_DOWNLOAD_ERROR` sau lần cuối).
+* Đầu ra như `video-redact`: MP4 H.264, giữ độ phân giải, fps, copy audio gốc, xoá metadata.
+
 ### B2. `COMPLETED` (`video-redact`)
 ```json
 "resultSummary": {
   "video": { "width": 1920, "height": 1080, "fps": 30, "durationMs": 42000, "frames": 1260, "hasAudio": true },
   "counts": { "faceTracks": 5, "plateTracks": 2, "whitelistedFaceTracks": 1, "redactedTracks": 6, "lowConfidenceTracks": 1 },
-  "tracks": [
-    { "trackId": 1, "label": "face", "startMs": 0, "endMs": 4200, "maxConfidence": 0.93, "meanConfidence": 0.81,
-      "redacted": true, "whitelisted": false, "similarity": 0.21,
-      "bestFrameMs": 1200, "box": [34, 12, 120, 250],
-      "lowConfidenceRanges": [], "gapRanges": [] },
-    { "trackId": 3, "label": "face", "startMs": 9000, "endMs": 16000, "maxConfidence": 0.62, "meanConfidence": 0.44,
-      "redacted": true, "whitelisted": false, "similarity": 0.57,
-      "bestFrameMs": 12000, "box": [600, 90, 640, 140],
-      "lowConfidenceRanges": [[12000, 15000]], "gapRanges": [[15200, 15600]] }
-  ],
   "redaction": { "style": "blur", "strength": 15, "padding": 0.1 },
   "model": "yolov8n-oiv7", "tracker": "bytetrack",
+  "tracksKey": "0f1e2d3c-4b5a-4697-8877-665544332211/a1b2c3d4-5678-40ab-8def-112233445566/tracks.json.gz",
   "processingTimeMs": 95000
 }
 ```
-* Một phần tử `tracks` = một người/biển số xuất hiện liên tục (theo `trackId`). Thời gian tính bằng ms từ đầu video. `box` + `bestFrameMs`: box ở khung có confidence cao nhất, để Web hiện ảnh thu nhỏ của track.
-* `lowConfidenceRanges`: các đoạn track có confidence dưới `reviewThreshold` (vẫn được che). `gapRanges`: các đoạn track **mất phát hiện quá giới hạn nội suy**, tức có thể **không được che** trong đoạn đó (rủi ro lớn nhất của video). Trên mỗi track có thể xuất hiện `whitelistRef` (khi khớp khuôn mặt allow list) và `plateText` (biển số xe nhận dạng được). Trường `similarity` chỉ xuất hiện khi batch có whitelist.
+* `tracksKey`: key (bucket `results`) của file track (§2B). Event **không** mang danh sách track: kích thước event không phụ thuộc số track. Khi nhận COMPLETED, **Backend** đọc file, bỏ `boxes` của từng track và lưu danh sách track (các trường ở §2B) vào `resultSummary.tracks` của job trong PostgreSQL; mọi chỗ khác của Web đọc từ đó như trước. MinIO tạm lỗi thì Backend NAK event để nhận lại sau; file không tồn tại hoặc hỏng thì lưu danh sách track rỗng.
+* `sourceKey` (chỉ có khi video gốc có tốc độ khung thay đổi): key (bucket `results`) của bản sao CFR `source.mp4`; Engine chạy cả hai lượt trên bản này. Web phát và sửa video từ bản này thay cho video gốc.
 * Engine chỉ báo sự thật. **Web** quyết định đoạn nào cần kiểm tra (`lowConfidenceRanges`, `gapRanges`, `similarity` sát ngưỡng) và cho tua tới đó.
 
 ### B3. `COMPLETED` (`image-render`, đề xuất)
 `resultSummary`: `{ "imageSize": [1920, 1080], "boxes": 2, "redaction": { ... }, "processingTimeMs": 35 }`. Không có `detections` (không chạy model).
+
+### B4. `COMPLETED` (`video-render`)
+`resultSummary`: `{ "video": { ...như B2 }, "tracksKey": "<như params.tracks.key>", "redactTrackIds": [1, 3], "customTracks": [ ...đã kiểm tra, box đã cắt vào trong... ], "redaction": { ... }, "processingTimeMs": 30000 }`. Không có `tracks`/`counts` (không chạy model): Backend lấy danh sách track từ job được sửa và đặt `redacted` theo `redactTrackIds`.
+* `unredactTracks` (chỉ giữa Web và Backend, **không** có trong command `video-render`): box "Bỏ che" người dùng vẽ ở chế độ Sửa, cùng dạng `customTracks`. Web đã bỏ các track nằm **trọn** trong box (mọi khung track được phát hiện đều nằm trong thời gian sống của box và box của track nằm hẳn bên trong) ra khỏi `redactTrackIds`, nên Engine không cần biết tới chúng. Backend kiểm tra như `customTracks` và lưu vào `resultSummary.unredactTracks` của job sửa, để lần Sửa sau Web hiện lại các box này.
 
 ### C. `FAILED`
 ```json
@@ -250,7 +290,7 @@ Không dùng file compose riêng của từng team cho NATS/MinIO, vì chúng kh
 
 ## 5. Đường dẫn object
 
-- Job trong batch: input `uploads/<batchId>/<jobId>/input.<ext>`, kết quả `results/<batchId>/<jobId>/result.<ext>`.
+- Job trong batch: input `uploads/<batchId>/<jobId>/input.<ext>`, kết quả `results/<batchId>/<jobId>/result.<ext>`. Video thêm file box theo khung `results/<batchId>/<jobId>/tracks.json.gz` (§2B), giữ tới khi người dùng xoá video đó hoặc cả batch; các lần sửa (`video-render`) dùng chung file này nên Backend không xoá nó khi thay kết quả cũ bằng kết quả sửa.
 - Job lẻ (không có batch): `uploads/<jobId>/input.<ext>`, `results/<jobId>/result.<ext>`.
 - Ảnh mẫu whitelist theo batch: `uploads/<batchId>/whitelist/face-<n>.<ext>` (private, không bao giờ public).
 - Danh sách khuôn mặt đã lưu: `uploads/lists/<userId>/<listId>/face-<id>.<ext>` trong đó `<id>` là số thứ tự hoặc UUID (private, không bao giờ public). Danh sách có thể thêm mặt sau khi tạo (tối đa 5 mặt); batch tham chiếu trực tiếp ảnh của danh sách (không copy), lệnh worker không thay đổi.
@@ -370,6 +410,17 @@ COMPLETED 100%
      X
 PROCESSING 90%   <- ignore/reject stale event
 ```
+
+**Redelivery after a crash.** The backend ACKs an event only after applying it. If it applies the event and then
+crashes before the ACK, NATS delivers the same event again, so applying an event twice must end in the same state as
+applying it once:
+
+- The job row is written only while the job is not yet COMPLETED/FAILED, in one update (status, progress, summary,
+  and for a video the track list read from `tracks.json.gz`, §3 B2). A redelivered COMPLETED for a finished job reads
+  no files and changes nothing in the row.
+- Follow-up steps after that update (replacing the old job of an edit, cleaning up the batch's reference photos) can
+  run again: deleting an object or row that is already gone counts as done. A redelivery finishes whatever the
+  crashed run did not.
 
 For a more rigorous implementation, add an event sequence number:
 

@@ -32,6 +32,11 @@ class InvalidInputFileError(ValueError):
     pass
 
 
+class TransientStorageError(RuntimeError):
+    """Storage was temporarily unreachable; the worker NAKs so the job is retried."""
+    pass
+
+
 class ImageRedactProcessor(BaseProcessor):
     """Processor for 'image-redact' job type.
 

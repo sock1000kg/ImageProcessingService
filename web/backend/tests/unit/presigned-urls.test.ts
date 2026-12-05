@@ -352,6 +352,59 @@ describe("Presigned URLs Backend Unit Tests (Task 87)", () => {
       expect(diffSec).toBeLessThanOrEqual(310);
     });
 
+    it("signs the CFR source copy in the results bucket when the job has sourceKey", async () => {
+      const sourceKey = `${batchId}/${jobId}/source.mp4`;
+      vi.spyOn(jobRepository, "getJobOwnedByUser").mockResolvedValue({
+        id: jobId,
+        batchId,
+        originalFilename: "raw-vfr.mp4",
+        inputKey: `uploads/${batchId}/${jobId}/input.mp4`,
+        outputKey: `results/${batchId}/${jobId}/result.mp4`,
+        status: JobStatus.COMPLETED,
+        resultSummary: { tracksKey: `${batchId}/${jobId}/tracks.json.gz`, sourceKey },
+      } as any);
+
+      const req: any = {
+        params: { id: jobId },
+        authUser: { id: userId },
+      };
+      const res = createMockResponse();
+      const next = vi.fn();
+
+      await getJobOriginalUrlHandler(req, res, next);
+
+      expect(next).not.toHaveBeenCalled();
+      const parsedUrl = new URL(res.body.url);
+      expect(parsedUrl.pathname).toContain(`results/${sourceKey}`);
+      expect(parsedUrl.searchParams.get("response-cache-control")).toBe("private, no-store");
+    });
+
+    it("signs the upload when the job has no sourceKey", async () => {
+      vi.spyOn(jobRepository, "getJobOwnedByUser").mockResolvedValue({
+        id: jobId,
+        batchId,
+        originalFilename: "old.mp4",
+        inputKey: `uploads/${batchId}/${jobId}/input.mp4`,
+        outputKey: `results/${batchId}/${jobId}/result.mp4`,
+        status: JobStatus.COMPLETED,
+        resultSummary: { tracksKey: `${batchId}/${jobId}/tracks.json.gz` },
+      } as any);
+
+      const req: any = {
+        params: { id: jobId },
+        authUser: { id: userId },
+      };
+      const res = createMockResponse();
+      const next = vi.fn();
+
+      await getJobOriginalUrlHandler(req, res, next);
+
+      expect(next).not.toHaveBeenCalled();
+      const parsedUrl = new URL(res.body.url);
+      expect(parsedUrl.pathname).toContain(`uploads/${batchId}/${jobId}/input.mp4`);
+      expect(parsedUrl.pathname).not.toContain("results/");
+    });
+
     it("returns 404 when job belongs to another user", async () => {
       vi.spyOn(jobRepository, "getJobOwnedByUser").mockResolvedValue(null);
 

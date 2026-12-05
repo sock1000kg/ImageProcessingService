@@ -52,6 +52,10 @@ export interface JobResponseDTO {
   resultSummary: Record<string, unknown> | null;
   error: JobError | null;
   replacesJobId?: string | null;
+  /** The user marked this job reviewed: its Needs review badge is cleared. */
+  reviewed: boolean;
+  /** Video: flagged tracks the user ticked off as reviewed. */
+  reviewedTrackIds: number[];
   createdAt: string;
   updatedAt: string;
 }
@@ -129,6 +133,8 @@ export function toJobResponse(job: PrismaJob | null): JobResponseDTO | null {
     resultSummary: summary,
     error: err,
     replacesJobId: job.replacesJobId ?? null,
+    reviewed: job.reviewedAt != null,
+    reviewedTrackIds: job.reviewedTrackIds ?? [],
     createdAt: job.createdAt instanceof Date ? job.createdAt.toISOString() : String(job.createdAt),
     updatedAt: job.updatedAt instanceof Date ? job.updatedAt.toISOString() : String(job.updatedAt),
   };

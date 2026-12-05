@@ -77,7 +77,7 @@ describe("detection mode", () => {
     fireEvent.change(screen.getByRole("combobox", { name: /detection mode/i }), { target: { value: "max_privacy" } });
 
     expect(latest.detectionMode).toBe("max_privacy");
-    expect(latest.faceConfidenceThreshold).toBe(0.06);
+    expect(latest.faceConfidenceThreshold).toBe(0.08);
     expect(latest.plateConfidenceThreshold).toBe(0.05);
   });
 });

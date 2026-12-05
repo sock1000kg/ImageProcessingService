@@ -5,10 +5,13 @@ Tests run completely standalone without Docker, NATS, or GPU.
 import os
 import sys
 import time
+import shutil
 import tempfile
+import subprocess
 from typing import List, Optional, Tuple
 import numpy as np
 import cv2
+import pytest
 
 if sys.platform == "win32":
     try:
@@ -137,6 +140,76 @@ def test_video_probe_invalid_input():
     finally:
         if os.path.exists(tmp_path):
             os.remove(tmp_path)
+
+
+def test_needs_constant_frame_rate():
+    """A stream whose frames follow i / fps is CFR; dropped frames or a wrong nominal rate are not."""
+    fps = 30.0
+    base = [i / fps for i in range(90)]
+    jittered = [t + (0.001 if i % 2 else -0.001) for i, t in enumerate(base)]
+    assert VideoProbe.needs_constant_frame_rate(jittered, fps) is False
+
+    dropped = [t for i, t in enumerate(base) if not 30 <= i <= 44]
+    assert VideoProbe.needs_constant_frame_rate(dropped, fps) is True
+
+    assert VideoProbe.needs_constant_frame_rate(base, 120.0) is True
+    assert VideoProbe.needs_constant_frame_rate([0.0], fps) is False
+
+
+class _RecordingStorage:
+    """Minimal in-memory storage client that records uploads."""
+
+    def __init__(self) -> None:
+        self.uploads: List[Tuple[str, str, bytes, str]] = []
+
+    def upload_file(self, bucket: str, key: str, data: bytes, content_type: str) -> None:
+        """Record the uploaded object."""
+        self.uploads.append((bucket, key, data, content_type))
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is required to build a VFR clip")
+def test_vfr_input_is_converted_and_uploaded():
+    """A VFR upload becomes a CFR source.mp4 that both passes run on and that is uploaded as sourceKey."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        src = os.path.join(tmp_dir, "vfr.mp4")
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=3",
+                "-vf", r"select='not(between(n\,30\,44))'", "-fps_mode", "vfr",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", src,
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        with open(src, "rb") as f:
+            video_bytes = f.read()
+
+    storage = _RecordingStorage()
+    processor = VideoRedactProcessor(model_name="yolov8n-oiv7.pt", imgsz=640)
+    _, summary, _ = processor.process(
+        input_bytes=video_bytes,
+        params={},
+        output_key="b/j/result.mp4",
+        storage_client=storage,
+    )
+
+    source_uploads = [u for u in storage.uploads if u[1] == "b/j/source.mp4"]
+    assert len(source_uploads) == 1
+    assert source_uploads[0][0] == "results"
+    assert source_uploads[0][3] == "video/mp4"
+    assert summary["sourceKey"] == "b/j/source.mp4"
+
+    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
+        tmp.write(source_uploads[0][2])
+        source_path = tmp.name
+    try:
+        times = VideoProbe.frame_times_s(source_path)
+        metadata = VideoProbe.probe(source_path)
+        assert VideoProbe.needs_constant_frame_rate(times, metadata.fps) is False
+        assert summary["video"]["frames"] == len(times)
+    finally:
+        os.remove(source_path)
 
 
 def test_progress_throttler():
@@ -547,6 +620,10 @@ def test_whitelist_reference_error_propagation():
         },
     }
 
+    # A bad reference must fail the job before the tracking pass, which is most of a video's processing time.
+    tracking_ran = []
+    processor._track_pass = lambda **kwargs: tracking_ran.append(True)
+
     try:
         processor.process(
             input_bytes=video_bytes,
@@ -556,6 +633,7 @@ def test_whitelist_reference_error_propagation():
         assert False, "Should have raised WhitelistReferenceError"
     except WhitelistReferenceError as e:
         assert "empty" in str(e) or "invalid" in str(e).lower()
+        assert not tracking_ran, "The tracking pass ran before the reference photos were checked"
         print(f"  -> PASS: Ném đúng WhitelistReferenceError: {e}")
 
 
@@ -1230,8 +1308,8 @@ def test_detection_mode_selects_model_and_thresholds():
         # Maximum privacy: the bigger model and its lower thresholds.
         processor._model = object()  # stands in for the loaded Fast model
         summary = run({"mode": "max_privacy"})
-        assert "yolo26s" in summary["model"] and "max_privacy:face=0.06,plate=0.05" in summary["model"], summary["model"]
-        assert seen["thresholds"] == {"face": 0.06, "plate": 0.05}
+        assert "yolo26s" in summary["model"] and "max_privacy:face=0.08,plate=0.05" in summary["model"], summary["model"]
+        assert seen["thresholds"] == {"face": 0.08, "plate": 0.05}
         assert seen["imgsz"] == 1280
         assert processor._model is None, "the loaded model must be dropped when the weights change"
 
@@ -1746,6 +1824,68 @@ def test_candidate_pool_is_bounded_and_keeps_best():
     assert 99 in [c.score for c in pool.ordered()]
 
 
+def test_new_object_first_frame_keeps_tracker_id():
+    """Verify an object's first frame keeps ByteTrack's own id instead of getting a stand-in id."""
+    from ultralytics.engine.results import Boxes
+
+    proc = VideoRedactProcessor()
+    tracker = proc._make_tracker(fps=25.0, floor=0.25, track_low_thresh=0.05)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+
+    def detections(rows):
+        return Boxes(np.array(rows, dtype=np.float32), orig_shape=(720, 1280)).numpy()
+
+    proc._tracked_and_untracked(tracker, detections(np.zeros((0, 6), dtype=np.float32)), frame)
+    frame2 = proc._tracked_and_untracked(tracker, detections([[100, 100, 200, 200, 0.9, 0]]), frame)
+    frame3 = proc._tracked_and_untracked(tracker, detections([[100, 100, 200, 200, 0.9, 0]]), frame)
+
+    assert len(frame2) == 1
+    id2 = frame2[0][1]
+    assert id2 is not None, "first frame of a new object must keep ByteTrack's id"
+    assert len(frame3) == 1
+    assert frame3[0][1] == id2, "the object must keep the same id on the next frame"
+
+
+def test_low_confidence_object_keeps_one_track_id():
+    """A still box at Max privacy confidence (0.2) keeps one track id across frames instead of a new id per frame."""
+    from ultralytics.engine.results import Boxes
+
+    tracker = VideoRedactProcessor()._make_tracker(fps=25.0, floor=0.05, track_low_thresh=0.05)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    empty = Boxes(np.zeros((0, 6), dtype=np.float32), orig_shape=(720, 1280)).numpy()
+    VideoRedactProcessor._tracked_and_untracked(tracker, empty, frame)
+    ids = []
+    for step in range(5):
+        det = Boxes(
+            np.array([[100 + step, 100, 160 + step, 140, 0.2, 0]], dtype=np.float32), orig_shape=(720, 1280)
+        ).numpy()
+        rows = VideoRedactProcessor._tracked_and_untracked(tracker, det, frame)
+        assert len(rows) == 1
+        ids.append(rows[0][1])
+    assert ids[0] is not None and len(set(ids)) == 1, ids
+
+
+def test_tracked_and_untracked_returns_each_detection_once():
+    """Verify every detection comes back exactly once when two new tracks are created on the same frame."""
+    from ultralytics.engine.results import Boxes
+
+    proc = VideoRedactProcessor()
+    tracker = proc._make_tracker(fps=25.0, floor=0.25, track_low_thresh=0.05)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+
+    def detections(rows):
+        return Boxes(np.array(rows, dtype=np.float32), orig_shape=(720, 1280)).numpy()
+
+    proc._tracked_and_untracked(tracker, detections(np.zeros((0, 6), dtype=np.float32)), frame)
+    rows = proc._tracked_and_untracked(
+        tracker,
+        detections([[100, 100, 200, 200, 0.9, 0], [400, 400, 500, 500, 0.9, 0]]),
+        frame,
+    )
+    assert len(rows) == 2
+    assert all(row[1] is not None for row in rows)
+
+
 if __name__ == "__main__":
     print("==================================================")
     print("🚀 BẮT ĐẦU CHẠY KIỂM THỬ VIDEO REDACT (GIAI ĐOẠN 6)")
@@ -1788,6 +1928,9 @@ if __name__ == "__main__":
     test_candidate_pool_spreads_over_time()
     test_candidate_pool_tops_up_short_track()
     test_candidate_pool_is_bounded_and_keeps_best()
+    test_new_object_first_frame_keeps_tracker_id()
+    test_tracked_and_untracked_returns_each_detection_once()
+    test_low_confidence_object_keeps_one_track_id()
     print("==================================================")
-    print("✅ TOÀN BỘ 38/38 TEST CASES GIAI ĐOẠN 6 PASS 100%!")
+    print("✅ TOÀN BỘ 41/41 TEST CASES GIAI ĐOẠN 6 PASS 100%!")
     print("==================================================")

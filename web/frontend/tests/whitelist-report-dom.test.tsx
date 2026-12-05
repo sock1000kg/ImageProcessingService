@@ -18,10 +18,10 @@ import { BatchReport as Report } from "../src/types";
 // Mock usePresignedUrl hook
 vi.mock("../src/hooks/usePresignedUrl", () => ({
   usePresignedUrl: vi.fn((path?: string | null) => {
-    if (!path) return { url: null, loading: false, error: false };
+    if (!path) return { url: null, forPath: null, loading: false, error: false };
     // Simulate failed thumbnail fetch for person 2 (/whitelist/2/url)
-    if (path.endsWith("/whitelist/2/url")) return { url: null, loading: false, error: true };
-    return { url: `http://localhost:9000/fake-img-${path}`, loading: false, error: false };
+    if (path.endsWith("/whitelist/2/url")) return { url: null, forPath: path, loading: false, error: true };
+    return { url: `http://localhost:9000/fake-img-${path}`, forPath: path, loading: false, error: false };
   }),
   clearPresignedUrlCache: vi.fn(),
 }));

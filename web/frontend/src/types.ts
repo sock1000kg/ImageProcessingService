@@ -14,6 +14,15 @@ export type Job = {
   stage: string | null;
   resultSummary: Record<string, unknown> | null;
   error: { code: string; message: string } | null;
+  /** The user marked this job reviewed (clears its Needs review badge). An edit makes a new job, unreviewed. */
+  reviewed?: boolean;
+  /** Video: flagged tracks the user ticked off as reviewed. They carry over to an edited version. */
+  reviewedTrackIds?: number[];
+  /**
+   * An edit job's link to the job it will replace; the backend already sends it.
+   * Why: the viewer uses it to tell when an edit of the selected job is still rendering.
+   */
+  replacesJobId?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -40,6 +49,8 @@ export type Detection = {
   endMs?: number;
   /** Video only: the frame (ms) where `box` was measured. */
   bestFrameMs?: number;
+  /** Video only: where the earliest flagged stretch (low confidence or possible gap) starts. */
+  flaggedStartMs?: number;
 };
 
 /**
@@ -227,3 +238,38 @@ export type NoticeOptions = {
  * replacing repeated `(message: string) => void` declarations across components.
  */
 export type MessageHandler = (message: string, options?: NoticeOptions) => void;
+
+/**
+ * Per-frame bounding boxes for all tracked faces and plates in a video job (Engine Contract §2B).
+ *
+ * Why: `boxes` rows are `[frameIdx, x1, y1, x2, y2]` in video pixel coordinates so the frontend can
+ * render boxes on every frame during video Edit mode without re-running detection.
+ */
+export type TrackBoxesFile = {
+  version: number;
+  fps: number;
+  width: number;
+  height: number;
+  tracks: Array<{
+    trackId: number;
+    label: string;
+    boxes: number[][];
+    /** Present in files written since the track list moved into the file (Contract §2B); covers detected frames only. */
+    startMs?: number;
+    /** Present in files written since the track list moved into the file (Contract §2B); covers detected frames only. */
+    endMs?: number;
+    /** Present in files written since the track list moved into the file (Contract §2B); covers detected frames only. */
+    gapRanges?: number[][];
+  }>;
+};
+
+/**
+ * User-drawn video redaction track defined by CVAT-style keyframes (Engine Contract §2D).
+ *
+ * Why: The box slides linearly between keyframes in time order and holds the last keyframe's
+ * box until `endMs`, allowing users to redact moving objects without re-running detection.
+ */
+export type CustomTrack = {
+  keyframes: Array<{ ms: number; box: [number, number, number, number] }>;
+  endMs: number;
+};

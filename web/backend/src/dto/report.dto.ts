@@ -22,7 +22,10 @@ export interface ReportImageDTO {
   status: string;
   counts: Record<string, number> | null;
   detections: ReportDetectionDTO[];
+  /** Flagged and not yet marked reviewed by the user. The reasons stay listed either way, so a reviewed job can be reopened. */
   needsReview: boolean;
+  /** The user marked the job reviewed. */
+  reviewed: boolean;
   reviewReasons: ReviewReason[];
   reviewNotes: string[];
   lowestRedactedConfidence: number | null;
@@ -55,6 +58,8 @@ export interface ReportDetectionDTO {
   endMs?: number;
   /** Video only: the frame (ms) where `box` was measured, the one moment the box is accurate. */
   bestFrameMs?: number;
+  /** Video only: where the earliest flagged stretch (low confidence or possible gap, as in reviewNotes) starts. */
+  flaggedStartMs?: number;
 }
 
 export interface ReportTotalsDTO {
@@ -269,7 +274,8 @@ export function toReportResponse(batch: PrismaBatch, jobs: PrismaJob[]): ReportR
       status: job.status,
       counts: summaryCounts,
       detections,
-      needsReview: reviewReasons.length > 0,
+      needsReview: reviewReasons.length > 0 && job.reviewedAt == null,
+      reviewed: job.reviewedAt != null,
       reviewReasons,
       reviewNotes,
       lowestRedactedConfidence,
@@ -497,6 +503,15 @@ function compareReportImages(a: ReportImageDTO, b: ReportImageDTO): number {
  */
 export const REVIEW_MIN_FACE_WIDTH_PX = 16;
 
+/**
+ * `{ flaggedStartMs }` for the earliest of the flagged ranges, or nothing when there are none. Why: the review list
+ * jumps there, because a track's best frame is usually its clearest moment, not the stretch the warning is about.
+ */
+function flaggedStart(ranges: Array<[number, number]>): { flaggedStartMs?: number } {
+  if (ranges.length === 0) return {};
+  return { flaggedStartMs: Math.min(...ranges.map(([from]) => from)) };
+}
+
 function toReportDetection(detection: ImageDetectionSummary, similarityThreshold: number): ReportDetectionDTO {
   const similarity = typeof detection.similarity === "number" ? detection.similarity : null;
   const nearThreshold = similarity === null ? null : Math.abs(similarity - similarityThreshold) <= 0.05;
@@ -517,8 +532,9 @@ function toReportDetection(detection: ImageDetectionSummary, similarityThreshold
   if (nearThreshold === true) reviewReasons.push("Similarity near allow list threshold");
 
   const reviewNotes: string[] = [];
+  const lowRanges =
+    detection.lowConfidence === true && qualifiesLowConfidence ? rangesOf(detection, "lowConfidenceRanges") : [];
   if (detection.lowConfidence === true && qualifiesLowConfidence) {
-    const lowRanges = rangesOf(detection, "lowConfidenceRanges");
     if (lowRanges.length > 0) {
       // A video track's average can look fine; what is low is the stretches below the review threshold.
       reviewNotes.push(`low confidence at ${lowRanges.map(formatRange).join(", ")}`);
@@ -557,5 +573,6 @@ function toReportDetection(detection: ImageDetectionSummary, similarityThreshold
     reviewReasons,
     reviewNotes,
     ...videoTrackFields(detection),
+    ...flaggedStart([...lowRanges, ...gapRanges]),
   };
 }

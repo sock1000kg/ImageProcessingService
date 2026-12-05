@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -148,6 +148,39 @@ describe("Task 93: 'Sửa ảnh' Redaction Editor (Frontend)", () => {
       );
 
       expect(screen.getByRole("button", { name: /edit redaction/i })).toBeDefined();
+    });
+  });
+
+  describe("Reviewed tick", () => {
+    it("ticking Reviewed hides the Needs review badge and saves it; unticking brings it back", async () => {
+      const save = vi.spyOn(api, "setJobReview").mockResolvedValue({ job: { ...mockCompletedJob, reviewed: true } });
+      const onRefresh = vi.fn().mockResolvedValue(undefined);
+      render(
+        <ImageResultViewer
+          job={mockCompletedJob}
+          detections={mockDetections}
+          reviewReasons={["Low confidence"]}
+          onRetry={vi.fn()}
+          onRefresh={onRefresh}
+        />,
+      );
+      expect(screen.getByText(/needs review/i)).toBeDefined();
+
+      const tick = screen.getByRole("checkbox", { name: /^reviewed$/i });
+      fireEvent.click(tick);
+      expect(screen.queryByText(/needs review/i)).toBeNull();
+      await waitFor(() => expect(save).toHaveBeenCalledWith("job-1", { reviewed: true }));
+      expect(onRefresh).toHaveBeenCalled();
+
+      fireEvent.click(tick);
+      expect(screen.getByText(/needs review/i)).toBeDefined();
+    });
+
+    it("is not offered for a job with nothing flagged", () => {
+      render(
+        <ImageResultViewer job={mockCompletedJob} detections={mockDetections} reviewReasons={[]} onRetry={vi.fn()} />,
+      );
+      expect(screen.queryByRole("checkbox", { name: /^reviewed$/i })).toBeNull();
     });
   });
 
@@ -614,6 +647,74 @@ describe("Task 93: 'Sửa ảnh' Redaction Editor (Frontend)", () => {
       const paddingSlider = screen.getByLabelText(/padding/i, { selector: "input" }) as HTMLInputElement;
       expect(paddingSlider.value).toBe("0.1");
       expect(screen.getByText("0.10")).toBeDefined();
+    });
+  });
+
+  describe("10. Quiet boxes in the image editor", () => {
+    it("toggles a detection from its box and with the keyboard", async () => {
+      render(
+        <ImageResultViewer
+          job={mockCompletedJob}
+          detections={mockDetections}
+          reviewReasons={[]}
+          batchConfig={{ style: "blur", strength: 15 }}
+          onRetry={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /edit redaction/i }));
+
+      const box = await screen.findByRole("checkbox", { name: /redact box #1/i });
+      expect(box.getAttribute("aria-checked")).toBe("true");
+
+      fireEvent.click(box);
+      expect(box.getAttribute("aria-checked")).toBe("false");
+
+      fireEvent.keyDown(box, { key: " " });
+      expect(box.getAttribute("aria-checked")).toBe("true");
+    });
+  });
+
+  describe("11. Drawn boxes move and resize", () => {
+    it("resizes a selected drawn box with its se handle and Escape deselects", async () => {
+      const editSpy = vi.spyOn(api, "editJob").mockResolvedValue({
+        job: { ...mockCompletedJob, id: "job-resized", status: "QUEUED" },
+      });
+
+      render(
+        <ImageResultViewer job={mockCompletedJob} detections={mockDetections} reviewReasons={[]} onRetry={vi.fn()} />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /edit redaction/i }));
+
+      const drawArea = await screen.findByTestId("stage-draw-area");
+      fireEvent.pointerDown(drawArea, { clientX: 100, clientY: 100, button: 0, pointerId: 1 });
+      fireEvent.pointerMove(drawArea, { clientX: 200, clientY: 200, pointerId: 1 });
+      fireEvent.pointerUp(drawArea, { clientX: 200, clientY: 200, pointerId: 1 });
+
+      // The list's Select button selects the drawn box, which becomes editable with handles.
+      const list = screen.getByRole("list", { name: /detection list/i });
+      fireEvent.click(within(list).getByRole("button", { name: /^select$/i }));
+
+      const group = screen.getByRole("group", { name: /drawn box/i });
+      const handle = group.querySelector('[data-handle="se"]') as HTMLElement;
+      fireEvent.pointerDown(handle, { clientX: 200, clientY: 200, button: 0, pointerId: 2 });
+      fireEvent.pointerMove(handle, { clientX: 300, clientY: 280, pointerId: 2 });
+      fireEvent.pointerUp(handle, { clientX: 300, clientY: 280, pointerId: 2 });
+
+      // Escape deselects, so the box becomes a selectable button rather than an editable group.
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByRole("group", { name: /drawn box/i })).toBeNull();
+      expect(screen.getByRole("button", { name: /select drawn box 1/i })).toBeDefined();
+
+      fireEvent.click(screen.getByRole("button", { name: /apply/i }));
+      await waitFor(() => expect(editSpy).toHaveBeenCalledTimes(1));
+
+      const added = editSpy.mock.calls[0][1].addedBoxes;
+      expect(added).toHaveLength(1);
+      const resized = added![0].box;
+      expect(resized[2] - resized[0]).toBeGreaterThan(100);
+      expect(resized[3] - resized[1]).toBeGreaterThan(100);
     });
   });
 });

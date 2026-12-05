@@ -1,10 +1,13 @@
 /**
- * Single-job operations: read, delete, retry a failed job, and edit (re-render) a finished image.
+ * Single-job operations: read, delete, retry a failed job, edit (re-render) a finished image or video,
+ * and serve per-frame video track boxes.
  */
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
   countJobsByBatchId,
+  countOtherJobsWithInput,
+  countOtherJobsWithTracksKey,
   deleteJob,
   getActiveEditJob,
   getActiveRetryJob,
@@ -14,20 +17,30 @@ import {
   insertEditJob,
   insertRetryJob,
   updateJobQueued,
-  countOtherJobsWithInput,
+  updateJobReview,
 } from "../repositories/job.repository";
 import { publishJob } from "../messaging";
 import { RESULTS_BUCKET, storage, UPLOADS_BUCKET } from "../storage";
-import { JobStatus } from "../generated/prisma/client";
+import { Job, JobStatus } from "../generated/prisma/client";
 import {
   buildImageRedactCommand,
   buildImageRenderCommand,
   buildVideoRedactCommand,
+  buildVideoRenderCommand,
   RenderBox,
   resolveOutputExtension,
+  videoSourceKey,
 } from "../domain";
 import { isVideoFilename } from "../media-types";
-import { DEFAULT_REDACTION_STRENGTHS, EditJobInput, JobResponseDTO, parseBatchConfigJson, toJobResponse } from "../dto";
+import {
+  DEFAULT_REDACTION_STRENGTHS,
+  EditJobInput,
+  EditVideoJobInput,
+  JobResponseDTO,
+  parseBatchConfigJson,
+  toJobResponse,
+} from "../dto";
+import { BatchConfig, RedactionStyle } from "../types";
 import { badRequest, conflict, gone, notFound, unavailable } from "../errors";
 import { deleteBatchById } from "./batch.service";
 import { checkAndCleanBatchWhitelist } from "./retention.service";
@@ -47,6 +60,11 @@ export async function deleteJobById(id: string, userId: string): Promise<void> {
     throw conflict("Cannot delete an active job", "JOB_ACTIVE");
   }
 
+  // Why active edit check: An active edit job still reads this job's input and tracks files.
+  if (await getActiveEditJob(job.id)) {
+    throw conflict("Wait for the edit of this file to finish", "JOB_ACTIVE");
+  }
+
   // Files first, row last. If a file delete fails, the row stays as the only record of what is left and the user can
   // delete again (S3 deletes of a missing key succeed, so retrying is safe). Swallowing the error here would delete the
   // row and leave the file, possibly a private original, with nothing pointing at it.
@@ -56,6 +74,17 @@ export async function deleteJobById(id: string, userId: string): Promise<void> {
       await storage.deleteObject(UPLOADS_BUCKET, job.inputKey);
     }
     await storage.deleteObject(RESULTS_BUCKET, job.outputKey);
+    const summary = job.resultSummary as Record<string, unknown> | null;
+    const tracksKey = typeof summary?.tracksKey === "string" ? summary.tracksKey : null;
+    // Why count: A failed or active edit row carries the same tracksKey while the original still needs it.
+    if (tracksKey && (await countOtherJobsWithTracksKey(tracksKey, job.id)) === 0) {
+      await storage.deleteObject(RESULTS_BUCKET, tracksKey);
+      // The CFR copy always travels with the tracks file (same job lineage), so the same reference count decides both.
+      const sourceKey = videoSourceKey(summary);
+      if (sourceKey) {
+        await storage.deleteObject(RESULTS_BUCKET, sourceKey);
+      }
+    }
   } catch (err) {
     console.error(`Failed to delete files of job ${job.id}`, err);
     throw unavailable("Storage is unavailable, the job was not deleted. Try again.");
@@ -176,48 +205,46 @@ export async function retryFailedJob(
 }
 
 /**
- * Re-renders a completed image job with modified bounding boxes and redaction options per Contract §2C.
+ * Validates ownership, active-edit idempotency, completion state, media kind, input existence,
+ * and batch config for both image and video edit flows.
  *
- * Why new Job row with replacesJobId: The original result remains accessible and intact until the new render
- * successfully completes. Once completed, the old row and storage objects are cleaned up in-place.
+ * Why shared helper: Image and video edits share the same preconditions and error codes,
+ * differing only in the media-kind check and any job-specific summary check before batch lookup.
  */
-export async function editJob(id: string, userId: string, input: EditJobInput): Promise<JobResponseDTO> {
+async function prepareEdit(
+  id: string,
+  userId: string,
+  kind: "image" | "video",
+  validateJob?: (job: Job) => void,
+): Promise<{ job: Job; batchConfig: BatchConfig }> {
   const job = await getJobOwnedByUser(id, userId);
   if (!job) {
     throw notFound("Job not found");
   }
 
-  // Why active check: Returns running edit without creating duplicate workers or redundant storage objects.
+  // Why refuse: returning the running edit silently dropped the second request's changes; a 409 tells the user to wait.
   const activeEdit = await getActiveEditJob(job.id);
   if (activeEdit) {
-    return toJobResponse(activeEdit)!;
+    throw conflict("This file is already being edited. Wait for that edit to finish, then edit again.", "JOB_ACTIVE");
   }
 
   if (job.status !== JobStatus.COMPLETED) {
     throw conflict("Only COMPLETED jobs can be edited", "JOB_NOT_EDITABLE");
   }
 
-  // Editing re-renders one image from its boxes; the Engine has no render job for video.
-  if (isVideoFilename(job.originalFilename)) {
-    throw conflict("Videos cannot be edited", "JOB_NOT_EDITABLE");
+  const isVideo = isVideoFilename(job.originalFilename);
+  if (kind === "image" && isVideo) {
+    throw conflict("Videos are edited with POST /api/jobs/:id/edit-video", "JOB_NOT_EDITABLE");
+  }
+  if (kind === "video" && !isVideo) {
+    throw conflict("Only videos are edited here", "JOB_NOT_EDITABLE");
   }
 
   if (!(await storage.objectExists(UPLOADS_BUCKET, job.inputKey))) {
     throw gone("Original input has expired and cannot be edited", "INPUT_EXPIRED");
   }
 
-  const existingDetections = Array.isArray((job.resultSummary as Record<string, unknown> | null)?.detections)
-    ? ((job.resultSummary as Record<string, unknown>).detections as Array<Record<string, unknown>>)
-    : [];
-
-  for (const idx of input.redactIndices) {
-    if (idx < 0 || idx >= existingDetections.length) {
-      throw badRequest(
-        `Index ${idx} is out of range of detections (0-${Math.max(0, existingDetections.length - 1)})`,
-        "INDEX_OUT_OF_RANGE",
-      );
-    }
-  }
+  validateJob?.(job);
 
   const batch = await getBatch(job.batchId);
   if (!batch) {
@@ -225,6 +252,17 @@ export async function editJob(id: string, userId: string, input: EditJobInput): 
   }
   const batchConfig = parseBatchConfigJson(batch.config);
 
+  return { job, batchConfig };
+}
+
+/**
+ * Resolves effective style, strength, and padding from edit overrides and batch defaults,
+ * enforcing Contract §2 strength bounds.
+ */
+function resolveEditRedaction(
+  input: { style?: RedactionStyle; strength?: number; padding?: number },
+  batchConfig: BatchConfig,
+): { style: RedactionStyle; strength?: number; padding: number } {
   const effectiveStyle = input.style ?? batchConfig.style;
   const effectivePadding = input.padding ?? batchConfig.padding;
 
@@ -250,6 +288,91 @@ export async function editJob(id: string, userId: string, input: EditJobInput): 
       throw badRequest("Strength for pixelate style must be between 3 and 32", "VALIDATION_ERROR");
     }
   }
+
+  return { style: effectiveStyle, strength: effectiveStrength, padding: effectivePadding };
+}
+
+/**
+ * Copies the original input, inserts the replacement edit row, publishes the render command,
+ * and cleans up both the DB row and copied input if publishing fails.
+ */
+async function queueEditJob(options: {
+  job: Job;
+  outputExt: string;
+  resultSummary: Record<string, unknown>;
+  subject: "jobs.image" | "jobs.video";
+  buildCommand: (ids: { jobId: string; inputKey: string; outputKey: string }) => object;
+}): Promise<JobResponseDTO> {
+  const { job, outputExt, resultSummary, subject, buildCommand } = options;
+  const newJobId = randomUUID();
+  const ext = path.extname(job.originalFilename).toLowerCase() || path.extname(job.inputKey).toLowerCase() || ".jpg";
+  const destInputKey = `${job.batchId}/${newJobId}/input${ext}`;
+  const destOutputKey = `${job.batchId}/${newJobId}/result.${outputExt}`;
+
+  await storage.copyObject(UPLOADS_BUCKET, job.inputKey, destInputKey);
+
+  await insertEditJob({
+    id: newJobId,
+    batchId: job.batchId,
+    originalFilename: job.originalFilename,
+    inputKey: destInputKey,
+    outputKey: destOutputKey,
+    inputBytes: job.inputBytes,
+    replacesJobId: job.id,
+    resultSummary,
+    // Track ticks carry over (same track ids); reviewedAt does not, because the edit's output is new.
+    reviewedTrackIds: job.reviewedTrackIds,
+  });
+
+  try {
+    const command = buildCommand({ jobId: newJobId, inputKey: destInputKey, outputKey: destOutputKey });
+    await publishJob(subject, command as Record<string, unknown>);
+    await updateJobQueued(newJobId);
+  } catch (error) {
+    await deleteJob(newJobId);
+    try {
+      await storage.deleteObject(UPLOADS_BUCKET, destInputKey);
+    } catch (cleanupErr) {
+      console.error(`Failed to cleanup copied input ${destInputKey}`, cleanupErr);
+    }
+    console.error(`Failed to publish render command for job ${job.id}`, error);
+    throw unavailable("Job queue is unavailable");
+  }
+
+  const createdEdit = await getJob(newJobId);
+  if (!createdEdit) {
+    throw unavailable("Edit job could not be created");
+  }
+  return toJobResponse(createdEdit)!;
+}
+
+/**
+ * Re-renders a completed image job with modified bounding boxes and redaction options per Contract §2C.
+ *
+ * Why new Job row with replacesJobId: The original result remains accessible and intact until the new render
+ * successfully completes. Once completed, the old row and storage objects are cleaned up in-place.
+ */
+export async function editJob(id: string, userId: string, input: EditJobInput): Promise<JobResponseDTO> {
+  const getExistingDetections = (job: Job) =>
+    Array.isArray((job.resultSummary as Record<string, unknown> | null)?.detections)
+      ? ((job.resultSummary as Record<string, unknown>).detections as Array<Record<string, unknown>>)
+      : [];
+
+  const prepared = await prepareEdit(id, userId, "image", (job) => {
+    const existingDetections = getExistingDetections(job);
+    for (const idx of input.redactIndices) {
+      if (idx < 0 || idx >= existingDetections.length) {
+        throw badRequest(
+          `Index ${idx} is out of range of detections (0-${Math.max(0, existingDetections.length - 1)})`,
+          "INDEX_OUT_OF_RANGE",
+        );
+      }
+    }
+  });
+  const { job, batchConfig } = prepared;
+
+  const existingDetections = getExistingDetections(job);
+  const redaction = resolveEditRedaction(input, batchConfig);
 
   const uniqueRedactIndices = Array.from(new Set(input.redactIndices));
   const engineBoxes: RenderBox[] = [];
@@ -291,57 +414,138 @@ export async function editJob(id: string, userId: string, input: EditJobInput): 
     });
   }
 
-  const newJobId = randomUUID();
-  const ext = path.extname(job.originalFilename).toLowerCase() || path.extname(job.inputKey).toLowerCase() || ".jpg";
-  const destInputKey = `${job.batchId}/${newJobId}/input${ext}`;
   const outExt = resolveOutputExtension(batchConfig.format, job.originalFilename);
-  const destOutputKey = `${job.batchId}/${newJobId}/result.${outExt}`;
-
-  await storage.copyObject(UPLOADS_BUCKET, job.inputKey, destInputKey);
-
-  await insertEditJob({
-    id: newJobId,
-    batchId: job.batchId,
-    originalFilename: job.originalFilename,
-    inputKey: destInputKey,
-    outputKey: destOutputKey,
-    inputBytes: job.inputBytes,
-    replacesJobId: job.id,
+  return queueEditJob({
+    job,
+    outputExt: outExt,
     resultSummary: {
       detections: resultingDetections,
     },
+    subject: "jobs.image",
+    buildCommand: ({ jobId, inputKey, outputKey }) =>
+      buildImageRenderCommand({
+        jobId,
+        batchId: job.batchId,
+        inputKey,
+        outputKey,
+        redaction,
+        quality: batchConfig.quality,
+        boxes: engineBoxes,
+      }),
   });
+}
 
-  try {
-    const command = buildImageRenderCommand({
-      jobId: newJobId,
-      batchId: job.batchId,
-      inputKey: destInputKey,
-      outputKey: destOutputKey,
-      redaction: {
-        style: effectiveStyle,
-        strength: effectiveStrength,
-        padding: effectivePadding,
-      },
-      quality: batchConfig.quality,
-      boxes: engineBoxes,
-    });
-    await publishJob("jobs.image", command);
-    await updateJobQueued(newJobId);
-  } catch (error) {
-    await deleteJob(newJobId);
-    try {
-      await storage.deleteObject(UPLOADS_BUCKET, destInputKey);
-    } catch (cleanupErr) {
-      console.error(`Failed to cleanup copied input ${destInputKey}`, cleanupErr);
+/**
+ * Re-renders a completed video job from its saved tracks file and user-drawn custom tracks per Contract §2D.
+ *
+ * Why reuse tracksKey: Every edit of an edited video points at the same original tracks.json.gz so the
+ * Engine can re-render without re-running detection and tracking.
+ */
+export async function editVideoJob(id: string, userId: string, input: EditVideoJobInput): Promise<JobResponseDTO> {
+  const prepared = await prepareEdit(id, userId, "video");
+  const { job, batchConfig } = prepared;
+
+  const summary = (job.resultSummary as Record<string, unknown> | null) ?? {};
+  if (typeof summary.tracksKey !== "string") {
+    throw conflict(
+      "This video was processed before editing was available. Run it again to edit it.",
+      "JOB_NOT_EDITABLE",
+    );
+  }
+  const tracksKey = summary.tracksKey;
+
+  const tracks = Array.isArray(summary.tracks) ? (summary.tracks as Array<Record<string, unknown>>) : [];
+  const validTrackIds = new Set(
+    tracks.map((t) => t.trackId).filter((trackId): trackId is number => typeof trackId === "number"),
+  );
+  for (const trackId of input.redactTrackIds) {
+    if (!validTrackIds.has(trackId)) {
+      throw badRequest(`Track ${trackId} not found`, "TRACK_NOT_FOUND");
     }
-    console.error(`Failed to publish image-render command for job ${job.id}`, error);
-    throw unavailable("Job queue is unavailable");
   }
 
-  const createdEdit = await getJob(newJobId);
-  if (!createdEdit) {
-    throw unavailable("Edit job could not be created");
+  const redaction = resolveEditRedaction(input, batchConfig);
+  const uniqueRedactTrackIds = Array.from(new Set(input.redactTrackIds));
+  const redactSet = new Set(uniqueRedactTrackIds);
+
+  const updatedTracks = tracks.map((track) => ({
+    ...track,
+    redacted: typeof track.trackId === "number" && redactSet.has(track.trackId),
+  }));
+  const redactedTracksCount = updatedTracks.filter((track) => track.redacted).length;
+  const existingCounts =
+    typeof summary.counts === "object" && summary.counts !== null && !Array.isArray(summary.counts)
+      ? (summary.counts as Record<string, unknown>)
+      : {};
+
+  return queueEditJob({
+    job,
+    outputExt: "mp4",
+    resultSummary: {
+      ...summary,
+      tracks: updatedTracks,
+      counts: {
+        ...existingCounts,
+        redactedTracks: redactedTracksCount,
+      },
+      customTracks: input.customTracks,
+      unredactTracks: input.unredactTracks,
+    },
+    subject: "jobs.video",
+    buildCommand: ({ jobId, inputKey, outputKey }) =>
+      buildVideoRenderCommand({
+        jobId,
+        batchId: job.batchId,
+        inputKey,
+        outputKey,
+        redaction,
+        quality: batchConfig.quality,
+        tracksKey,
+        redactTrackIds: uniqueRedactTrackIds,
+        customTracks: input.customTracks,
+        sourceKey: videoSourceKey(summary),
+      }),
+  });
+}
+
+/**
+ * Returns the gzipped per-frame track boxes stream for one of the user's video jobs.
+ *
+ * Why streamed via backend: The browser fetches this file with fetch(), and MinIO has no CORS configured.
+ */
+export async function getJobTrackBoxes(id: string, userId: string) {
+  const job = await getJobOwnedByUser(id, userId);
+  if (!job) {
+    throw notFound("Job not found");
   }
-  return toJobResponse(createdEdit)!;
+  const summary = job.resultSummary as Record<string, unknown> | null;
+  const tracksKey = typeof summary?.tracksKey === "string" ? summary.tracksKey : null;
+  if (!tracksKey) {
+    throw notFound("Track boxes not found", "TRACKS_NOT_FOUND");
+  }
+  const obj = await storage.getObjectStream(RESULTS_BUCKET, tracksKey);
+  if (!obj) {
+    throw notFound("Track boxes not found", "TRACKS_NOT_FOUND");
+  }
+  return obj;
+}
+
+/**
+ * Saves the user's review marks on one of their finished jobs (PATCH /api/jobs/:id/review).
+ *
+ * Why only finished jobs: a running job has no flags yet, and a replaced one is about to disappear.
+ */
+export async function setJobReview(
+  id: string,
+  userId: string,
+  review: { reviewed?: boolean; reviewedTrackIds?: number[] },
+): Promise<JobResponseDTO> {
+  const job = await getJobOwnedByUser(id, userId);
+  if (!job) throw notFound("Job not found");
+  if (job.status !== JobStatus.COMPLETED && job.status !== JobStatus.FAILED) {
+    throw conflict("Only a finished job can be marked reviewed", "JOB_NOT_FINISHED");
+  }
+  const reviewedTrackIds =
+    review.reviewedTrackIds === undefined ? undefined : [...new Set(review.reviewedTrackIds)].sort((a, b) => a - b);
+  return toJobResponse(await updateJobReview(id, { reviewed: review.reviewed, reviewedTrackIds }));
 }

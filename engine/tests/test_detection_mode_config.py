@@ -87,12 +87,12 @@ def test_get_detection_mode_config_settings_resolution():
     acc_cfg = get_detection_mode_config("accurate")
     assert acc_cfg.mode == "max_privacy"
     assert acc_cfg.model_name == "yolo26s-1280-e5-dashcam.pt"
-    assert acc_cfg.confidence_thresholds == {"face": 0.06, "plate": 0.05}
+    assert acc_cfg.confidence_thresholds == {"face": 0.08, "plate": 0.05}
 
     max_cfg = get_detection_mode_config("max_privacy")
     assert max_cfg.mode == "max_privacy"
     assert max_cfg.model_name == "yolo26s-1280-e5-dashcam.pt"
-    assert max_cfg.confidence_thresholds == {"face": 0.06, "plate": 0.05}
+    assert max_cfg.confidence_thresholds == {"face": 0.08, "plate": 0.05}
 
     # Unknown mode falls back to fast
     fallback_cfg = get_detection_mode_config("unknown_mode")

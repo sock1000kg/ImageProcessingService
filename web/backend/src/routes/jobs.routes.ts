@@ -5,9 +5,12 @@ import { Router } from "express";
 import {
   deleteJobHandler,
   editJobHandler,
+  editVideoJobHandler,
   getJobHandler,
   getJobOriginalUrlHandler,
   getJobResultUrlHandler,
+  getJobTracksHandler,
+  setJobReviewHandler,
   retryJobHandler,
 } from "../controllers/jobs.controller";
 import { requireAuth } from "../middleware/auth.middleware";
@@ -56,6 +59,31 @@ jobsRouter.post("/:id/retry", requireAuth, validateId("Job"), retryJobHandler);
  * Errors: 400 INVALID_REQUEST / INDEX_OUT_OF_RANGE, 404 NOT_FOUND, 409 JOB_NOT_EDITABLE, 410 INPUT_EXPIRED, 503 SERVICE_UNAVAILABLE
  */
 jobsRouter.post("/:id/edit", requireAuth, editJobLimit, validateId("Job"), editJobHandler);
+
+/**
+ * POST /api/jobs/:id/edit-video
+ * Request: JSON { redactTrackIds: number[], customTracks?: CustomTrack[], unredactTracks?: CustomTrack[], style?,
+ * strength?, padding? }
+ * Response: 201 { job: JobResponseDTO }
+ * Errors: 400 INVALID_REQUEST / TRACK_NOT_FOUND, 404 NOT_FOUND, 409 JOB_NOT_EDITABLE, 410 INPUT_EXPIRED / BATCH_EXPIRED, 503 SERVICE_UNAVAILABLE
+ */
+jobsRouter.post("/:id/edit-video", requireAuth, editJobLimit, validateId("Job"), editVideoJobHandler);
+
+/**
+ * PATCH /api/jobs/:id/review
+ * Request: JSON { reviewed?: boolean, reviewedTrackIds?: number[] } (at least one)
+ * Response: 200 { job: JobResponseDTO }
+ * Errors: 400 INVALID_REQUEST / INVALID_UUID, 401 UNAUTHORIZED, 404 NOT_FOUND, 409 JOB_NOT_FINISHED
+ */
+jobsRouter.patch("/:id/review", requireAuth, validateId("Job"), setJobReviewHandler);
+
+/**
+ * GET /api/jobs/:id/tracks
+ * Request: None
+ * Response: 200 application/json (Content-Encoding: gzip)
+ * Errors: 400 INVALID_UUID, 401 UNAUTHORIZED, 404 NOT_FOUND / TRACKS_NOT_FOUND
+ */
+jobsRouter.get("/:id/tracks", requireAuth, validateId("Job"), getJobTracksHandler);
 
 /**
  * DELETE /api/jobs/:id

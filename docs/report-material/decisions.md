@@ -130,7 +130,7 @@ Mỗi mục theo format **Vấn đề → Lựa chọn → Quyết định → V
   - **OCR đọc các crop rộng nhất của cả track, không phải 5 khung đầu.** Khung đầu thường là lúc biển mới xuất hiện,
     nhỏ hoặc bị che; chữ đọc sai từ đó từng làm một track dài trên biển của chủ xe bị coi là người lạ (giữ biển chủ xe trên
     clip `plate-test2`: 34% → 82%). Không đặt độ rộng tối thiểu: OCR + so khớp mờ vẫn khớp được biển 37 px.
-  - **Mất dấu lâu hơn 167 ms rồi gặp lại thì tính là track mới.** ByteTrack giữ ID bị mất ~2 giây và có thể gán lại cho
+  - **Mất dấu lâu hơn 400 ms rồi gặp lại thì tính là track mới.** Ngưỡng này bằng hai lần thời gian giữ vết che 200 ms, nên khoảng mất dấu đó vốn đã có box trên mọi khung; nội suy cho box đi theo vật thay vì đứng yên. ByteTrack giữ ID bị mất ~2 giây và có thể gán lại cho
     biển khác (thấy thật: một ID từ biển xe lạ chuyển sang biển chủ xe). Mỗi đoạn được quyết định riêng; không dùng ngưỡng
     khoảng cách (người đi khuất sau người khác rồi hiện ở chỗ khác vẫn là một người). Khoảng mất dấu vẫn được ghi vào
     `gapRanges` của đoạn trước, nên cảnh báo trên web không đổi.

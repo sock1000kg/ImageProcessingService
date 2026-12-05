@@ -136,7 +136,7 @@ export function indexTrackBoxesByFrame(file: TrackBoxesFile): Map<number, FrameB
  *
  * Why: The Engine draws held boxes ~200 ms around each run of detections (more of them than real ones on busy
  * footage); they are still redacted, but showing them in the editor buries the real detections. `startMs`, `endMs`
- * and `gapRanges` cover detected frames only, so this keeps detected and interpolated frames (gaps up to ~167 ms
+ * and `gapRanges` cover detected frames only, so this keeps detected and interpolated frames (gaps up to ~400 ms
  * bridged by the Engine) and drops held frames. Older files without `startMs` have nothing to tell held frames
  * apart, so every box is kept.
  */

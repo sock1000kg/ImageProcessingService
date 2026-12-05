@@ -4,7 +4,7 @@ Complies strictly with Contract §2B, §3 B2, and §4:
 - Reads input MP4 H.264 video.
 - Two-Pass Architecture:
   * Pass 1: Detection & Object Tracking (YOLOv8 + ByteTrack) across all frames.
-  * Linear Bounding Box Interpolation (bridges dropouts <= 167 ms to eliminate flicker).
+  * Linear Bounding Box Interpolation (bridges dropouts <= 400 ms to eliminate flicker).
   * Records lowConfidenceRanges and gapRanges per Contract §3 B2.
   * Best Face Frame Selection: scores crops by confidence, area, and Laplacian sharpness.
   * Milestone 2 (Phase 2): Track-Level Face Whitelisting (ArcFace 512-d).
@@ -209,16 +209,6 @@ def parse_redaction(params: Dict[str, Any]) -> Tuple[str, int, float]:
 # without capping threads, which stay sized by x264 to the host.
 X264_RC_LOOKAHEAD = 10
 
-# Maximum time dropout to bridge with linear interpolation (167 ms).
-# A time limit means the same protection at any frame rate.
-MAX_INTERPOLATION_GAP_MS = 167
-
-
-def max_gap_frames_for_fps(fps: float) -> int:
-    """Calculate maximum gap frames to bridge based on video frame rate."""
-    return max(1, round(fps * MAX_INTERPOLATION_GAP_MS / 1000))
-
-
 # Hold blur around detected frames (200 ms).
 # A face can be visible just before and after it's detected.
 TRACK_HOLD_MS = 200
@@ -227,6 +217,17 @@ TRACK_HOLD_MS = 200
 def hold_frames_for_fps(fps: float) -> int:
     """Calculate hold frames around detected frames based on video frame rate."""
     return max(1, round(fps * TRACK_HOLD_MS / 1000))
+
+
+# Maximum time dropout to bridge with linear interpolation: two hold windows (400 ms).
+# Why: such a gap already has a held box on every frame, so filling it keeps one track; interpolating moves that box
+# with the object instead of freezing it. Longer gaps still split the track and are recorded in gap_ranges.
+MAX_INTERPOLATION_GAP_MS = 2 * TRACK_HOLD_MS
+
+
+def max_gap_frames_for_fps(fps: float) -> int:
+    """Calculate maximum gap frames to bridge based on video frame rate."""
+    return max(1, round(fps * MAX_INTERPOLATION_GAP_MS / 1000))
 
 
 # Plate crops read by OCR: the first 5 of the track's candidate pool (widest per time window, then the widest
@@ -1031,7 +1032,7 @@ class VideoRedactProcessor(BaseProcessor):
     Performs video redaction pipeline:
     1. Demuxes metadata and audio stream.
     2. Pass 1: Runs YOLOv8 + ByteTrack object tracking on all frames.
-    3. Bridges tracking dropouts (<= 167 ms) via linear interpolation.
+    3. Bridges tracking dropouts (<= 400 ms) via linear interpolation.
     4. Evaluates Face Whitelisting (ArcFace 512-d) across candidate frames with spatial-temporal inheritance.
     5. Pass 2: Renders target masking with padding and streams into FFmpeg H.264 writer.
     6. Remuxes original audio stream (-c:a copy) without re-encoding.
@@ -1711,7 +1712,9 @@ class VideoRedactProcessor(BaseProcessor):
         match_thresh 0.75 keep IDs through camera shake, and fuse_score is off so matching is by overlap alone.
         Why no fuse_score: it multiplies overlap by confidence, so at Max privacy thresholds (boxes around 0.2) even a
         box that did not move cannot match its own track, and every frame started a new one (8,694 one-frame tracks on
-        a 33 s dashcam clip). Any other configured tracker YAML is used as is.
+        a 33 s dashcam clip). Plain IoU matching on purpose: buffered boxes (C-BIoU) let a track jump to a neighbouring
+        face, which handed strangers to the owner's allow-listed track (face-test1, 2026-12-05). Any other configured
+        tracker YAML is used as is.
         """
         from ultralytics.trackers.track import TRACKER_MAP
         from ultralytics.utils import YAML, IterableSimpleNamespace

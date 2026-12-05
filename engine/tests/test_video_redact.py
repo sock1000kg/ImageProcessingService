@@ -305,12 +305,44 @@ def test_track_manager_gap_exceeded():
     print(f"  -> PASS: Ghi nhận chính xác gapRanges: {gap} per Contract §3 B2.")
 
 
+def test_track_manager_fills_360ms_gap_but_splits_580ms():
+    """A 360 ms gap (frames 0 and 18 at 50 fps) stays one piece and is interpolated; 580 ms splits and records it."""
+    print("Test 6a: Kiểm tra nội suy khoảng mất dấu 360 ms và tách khoảng 580 ms...")
+    # 360 ms: frames 0 and 18 at 50 fps, 17 frames of dropout, within the 400 ms / 20-frame limit
+    mgr = TrackManager(fps=50.0, orig_w=640, orig_h=480)
+    mgr.add_detection(track_id=1, label="plate", frame_idx=0, frame_ms=0, box=[100, 100, 180, 160], confidence=0.9)
+    mgr.add_detection(track_id=1, label="plate", frame_idx=18, frame_ms=360, box=[440, 100, 520, 160], confidence=0.9)
+    mgr.interpolate_gaps()
+
+    assert len(mgr.tracks) == 1, f"360 ms gap must stay one piece, got tracks {list(mgr.tracks)}"
+    track = mgr.tracks[1]
+    for f in range(1, 18):
+        assert f in track.detections, f"Frame {f} should be interpolated"
+        assert track.detections[f].is_interpolated is True
+    assert track.gap_ranges == [], f"Expected no gap_ranges, got {track.gap_ranges}"
+
+    # 580 ms: frames 0 and 30 at 50 fps, 29 frames of dropout, longer than the 20-frame limit
+    mgr_long = TrackManager(fps=50.0, orig_w=640, orig_h=480)
+    mgr_long.add_detection(track_id=2, label="plate", frame_idx=0, frame_ms=0, box=[100, 100, 180, 160], confidence=0.9)
+    mgr_long.add_detection(track_id=2, label="plate", frame_idx=30, frame_ms=580, box=[440, 100, 520, 160], confidence=0.9)
+    mgr_long.interpolate_gaps()
+
+    pieces = [t for tid, t in mgr_long.tracks.items() if tid >= TrackManager.SPLIT_ID_START]
+    assert len(pieces) == 1, f"580 ms gap must split into a new piece, got tracks {list(mgr_long.tracks)}"
+    first = mgr_long.tracks[2]
+    assert sorted(first.detections) == [0], sorted(first.detections)
+    for f in range(1, 30):
+        assert f not in first.detections, f"Frame {f} must not be interpolated across a 580 ms gap"
+    assert first.gap_ranges == [[20, 580]], first.gap_ranges  # frames 1..29 at 50 fps
+    print("  -> PASS: 360 ms nội suy trong một piece; 580 ms tách piece và ghi gap_ranges.")
+
+
 def test_max_gap_frames_scaling():
     """Verify max_gap_frames_for_fps calculation and frame-rate adaptive gap bridging."""
     print("Test 6b: Kiểm tra hàm tính gap nội suy theo FPS (max_gap_frames_for_fps)...")
-    # max_gap_frames_for_fps returns 5 at 30, 10 at 59.94, and at least 1 at a very low frame rate
-    assert max_gap_frames_for_fps(30.0) == 5, f"Expected 5 at 30 fps, got {max_gap_frames_for_fps(30.0)}"
-    assert max_gap_frames_for_fps(59.94) == 10, f"Expected 10 at 59.94 fps, got {max_gap_frames_for_fps(59.94)}"
+    # The 400 ms limit is 12 frames at 30 fps, 24 at 59.94, and at least 1 at a very low frame rate
+    assert max_gap_frames_for_fps(30.0) == 12, f"Expected 12 at 30 fps, got {max_gap_frames_for_fps(30.0)}"
+    assert max_gap_frames_for_fps(59.94) == 24, f"Expected 24 at 59.94 fps, got {max_gap_frames_for_fps(59.94)}"
     assert max_gap_frames_for_fps(1.0) >= 1, f"Expected >= 1 at 1 fps, got {max_gap_frames_for_fps(1.0)}"
     assert max_gap_frames_for_fps(0.1) >= 1, f"Expected >= 1 at 0.1 fps, got {max_gap_frames_for_fps(0.1)}"
 
@@ -325,17 +357,74 @@ def test_max_gap_frames_scaling():
         assert f in track_60.detections, f"Frame {f} should be interpolated at 60 fps"
     assert len(track_60.gap_ranges) == 0, f"Expected 0 gap ranges at 60 fps, got {track_60.gap_ranges}"
 
-    # A manager at 30 fps records the same 8-frame dropout as a gap
+    # At 30 fps a 10-frame dropout (333 ms) is now inside the 400 ms limit and is bridged
+    mgr_30_bridged = TrackManager(fps=30.0, orig_w=640, orig_h=480)
+    mgr_30_bridged.add_detection(track_id=1, label="face", frame_idx=10, frame_ms=333, box=[100, 100, 200, 200], confidence=0.90)
+    mgr_30_bridged.add_detection(track_id=1, label="face", frame_idx=21, frame_ms=700, box=[180, 180, 280, 280], confidence=0.85)
+    mgr_30_bridged.interpolate_gaps()
+    track_30_bridged = mgr_30_bridged.tracks[1]
+    for f in range(11, 21):
+        assert f in track_30_bridged.detections, f"Frame {f} should be interpolated at 30 fps (10-frame gap)"
+    assert len(track_30_bridged.gap_ranges) == 0
+
+    # A 14-frame dropout at 30 fps exceeds the 12-frame limit and is recorded as a gap
     mgr_30 = TrackManager(fps=30.0, orig_w=640, orig_h=480)
     mgr_30.add_detection(track_id=1, label="face", frame_idx=10, frame_ms=333, box=[100, 100, 200, 200], confidence=0.90)
-    # same 8-frame dropout: frames 11 to 18
-    mgr_30.add_detection(track_id=1, label="face", frame_idx=19, frame_ms=633, box=[180, 180, 280, 280], confidence=0.85)
+    # 14-frame dropout: frames 11 to 24
+    mgr_30.add_detection(track_id=1, label="face", frame_idx=25, frame_ms=833, box=[180, 180, 280, 280], confidence=0.85)
     mgr_30.interpolate_gaps()
     track_30 = mgr_30.tracks[1]
-    for f in range(11, 19):
+    for f in range(11, 25):
         assert f not in track_30.detections, f"Frame {f} should NOT be interpolated at 30 fps"
     assert len(track_30.gap_ranges) == 1, f"Expected 1 gap range at 30 fps, got {track_30.gap_ranges}"
-    print("  -> PASS: Gap limit scales chính xác theo frame rate (60 fps bridge 8 frames, 30 fps record gap).")
+    print("  -> PASS: Gap limit scales chính xác theo frame rate (60 fps bridge 8 frames, 30 fps bridge 10, record 14).")
+
+
+class _FakeDetections:
+    """The detection batch fields ByteTrack reads, plus xyxy for _tracked_and_untracked."""
+
+    def __init__(self, boxes, confs):
+        self.xyxy = np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
+        self.conf = np.asarray(confs, dtype=np.float32)
+        self.cls = np.zeros(len(self.conf), dtype=np.float32)
+        w = self.xyxy[:, 2] - self.xyxy[:, 0]
+        h = self.xyxy[:, 3] - self.xyxy[:, 1]
+        self.xywh = np.stack([self.xyxy[:, 0] + w / 2, self.xyxy[:, 1] + h / 2, w, h], axis=1)
+
+    def __len__(self):
+        return len(self.conf)
+
+    def __getitem__(self, mask):
+        return _FakeDetections(self.xyxy[mask], self.conf[mask])
+
+
+def _frame_track_ids(processor, tracker, boxes, confs=0.7):
+    """Run one frame through the tracker and return (box, track_id) rows."""
+    det = _FakeDetections(boxes, [confs] * len(boxes))
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    return processor._tracked_and_untracked(tracker, det, frame)
+
+
+def test_tracker_does_not_cross_match():
+    """Two still boxes 400 px apart keep two distinct track IDs."""
+    print("Test 6d: Kiểm tra tracker không gán chéo hai box cách xa...")
+    processor = VideoRedactProcessor()
+    tracker = processor._make_tracker(fps=50, floor=0.1, track_low_thresh=0.05)
+
+    ids_per_frame = []
+    for _ in range(6):
+        rows = _frame_track_ids(
+            processor,
+            tracker,
+            [[100.0, 100.0, 180.0, 160.0], [500.0, 100.0, 580.0, 160.0]],
+        )
+        assert len(rows) == 2, rows
+        ids_per_frame.append({row[1] for row in rows})
+
+    all_ids = set().union(*ids_per_frame)
+    assert None not in all_ids, ids_per_frame
+    assert len(all_ids) == 2, f"Expected two distinct track IDs, got {all_ids}"
+    print(f"  -> PASS: Hai box cách 400 px giữ hai ID riêng: {sorted(all_ids)}.")
 
 
 def test_track_manager_low_confidence_ranges():

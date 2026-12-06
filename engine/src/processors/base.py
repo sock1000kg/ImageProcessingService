@@ -30,13 +30,13 @@ DEFAULT_FACE_SIMILARITY = 0.45
 def parse_mode_config(
     mode_name: str,
     config_str: str,
-    default_model: str = "yolo26n-1280-e5-dashcam.pt",
+    default_model: str = "yolo26n-1280-e5-dashcam-clean.pt",
     default_imgsz: int = 1280,
 ) -> DetectionModeConfig:
     """Parse configuration string in format '<model_name>@<imgsz>:face=<conf>,plate=<conf>'.
 
     Example:
-        'yolo26n-1280-e5-dashcam.pt@1280:face=0.17,plate=0.11'
+        'yolo26n-1280-e5-dashcam-clean.pt@1280:face=0.17,plate=0.11'
     """
     config_str = (config_str or "").strip()
     model_name = default_model
@@ -101,11 +101,11 @@ def get_detection_mode_config(mode: Optional[str] = "fast") -> DetectionModeConf
     norm_mode = (mode or "fast").lower().strip()
     if norm_mode in ("max_privacy", "accurate"):
         raw_cfg = settings.mode_max_privacy
-        default_model = "yolo26s-1280-e5-dashcam.pt"
+        default_model = "yolo26s-1280-e5-dashcam-clean.pt"
         return parse_mode_config("max_privacy", raw_cfg, default_model=default_model)
     else:
         raw_cfg = settings.mode_fast
-        default_model = "yolo26n-1280-e5-dashcam.pt"
+        default_model = "yolo26n-1280-e5-dashcam-clean.pt"
         return parse_mode_config("fast", raw_cfg, default_model=default_model)
 
 

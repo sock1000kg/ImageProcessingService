@@ -70,7 +70,7 @@ Mỗi mục theo format **Vấn đề → Lựa chọn → Quyết định → V
 | Chế độ | Mô hình | Ngưỡng mặt | Ngưỡng biển số |
 | :--- | :--- | :---: | :---: |
 | Fast | YOLO26n (e5-dashcam) | 0,17 | 0,11 |
-| Maximum privacy | YOLO26s (e5-dashcam), ngưỡng rất thấp | 0,06 | 0,05 |
+| Maximum privacy | YOLO26s (e5-dashcam), ngưỡng thấp | 0,08 | 0,05 |
 
 - **Cập nhật 20/11 (bước 8): huấn luyện thêm trên khung hình dashcam.** Bộ biển số dùng để huấn luyện và bộ benchmark ảnh
   đều là ảnh cận cảnh (biển rộng ~20% ảnh), trong khi biển trên dashcam chỉ ~2% khung hình. 468 khung dashcam được gán nhãn
@@ -127,16 +127,22 @@ Mỗi mục theo format **Vấn đề → Lựa chọn → Quyết định → V
     Levenshtein ≤ 1 cho chuỗi dài, nhưng chỉ khi OCR đủ chắc.
   - Kết quả: 100% (80/80) trên tập biển UET tự gán nhãn, 88,6% trên 536 biển xe máy/ô tô, ~73 ms/biển (nhanh hơn 10,4
     lần so với pipeline đầy đủ), RAM ~175 MB, thay thế Tesseract (18,3%).
-  - **OCR đọc các crop rộng nhất của cả track, không phải 5 khung đầu.** Khung đầu thường là lúc biển mới xuất hiện,
+  - **OCR đọc 5 crop trải đều cả track, không phải 5 khung đầu.** Khung đầu thường là lúc biển mới xuất hiện,
     nhỏ hoặc bị che; chữ đọc sai từ đó từng làm một track dài trên biển của chủ xe bị coi là người lạ (giữ biển chủ xe trên
     clip `plate-test2`: 34% → 82%). Không đặt độ rộng tối thiểu: OCR + so khớp mờ vẫn khớp được biển 37 px.
-  - **Mất dấu lâu hơn 167 ms rồi gặp lại thì tính là track mới.** ByteTrack giữ ID bị mất ~2 giây và có thể gán lại cho
+    Track được chia 5 phần theo thời gian, mỗi phần lấy crop có độ rộng × độ nét cao nhất, đọc crop tốt nhất trước và
+    dừng ở lần khớp đầu tiên. Chọn 5 crop rộng nhất cả track thì trên track dài chúng dồn vào một đoạn bị nhòe chuyển
+    động, không đọc được (giữ biển chủ xe, gộp hai clip dashcam, chế độ Nhanh: ~61% → 76%; mặt không đổi).
+  - **Mất dấu lâu hơn 400 ms rồi gặp lại thì tính là track mới.** Ngưỡng này bằng hai lần thời gian giữ vết che 200 ms, nên khoảng mất dấu đó vốn đã có box trên mọi khung; nội suy cho box đi theo vật thay vì đứng yên. ByteTrack giữ ID bị mất ~2 giây và có thể gán lại cho
     biển khác (thấy thật: một ID từ biển xe lạ chuyển sang biển chủ xe). Mỗi đoạn được quyết định riêng; không dùng ngưỡng
     khoảng cách (người đi khuất sau người khác rồi hiện ở chỗ khác vẫn là một người). Khoảng mất dấu vẫn được ghi vào
     `gapRanges` của đoạn trước, nên cảnh báo trên web không đổi.
   - **Kế thừa quỹ đạo có kiểm soát:** một track biển số chỉ được "kế thừa" trạng thái whitelist từ track đã khớp OCR
-    trực tiếp khi nằm trong 1,5× kích thước và không có track nào đọc ra chữ xung đột. Chặn việc xe lạ đi qua bị
-    miễn che do dây chuyền kế thừa.
+    trực tiếp khi nằm trong 1,5× kích thước và chính nó đọc được ít nhất 5 ký tự liên tiếp của biển trong whitelist.
+    Biển không đọc được thì không kế thừa: nó có thể là biển xe lạ ngay cạnh biển chủ xe. Mã tỉnh + seri đã ~4 ký tự
+    nhiều xe cùng địa phương có chung, nên phải khớp thêm phần số. Chỉ kế thừa một bước (từ track khớp trực tiếp, không
+    qua track đã kế thừa): cho phép chuỗi kế thừa thì trên `plate-test1` 33 khung biển xe lạ không bị che. Một đoạn
+    mặt chủ xe bị tách hai bước khỏi track khớp vẫn bị che: che thừa chấp nhận được, lộ thì không.
 - **Mặt và biển số dùng chung một cơ chế an toàn:** whitelist chỉ có chế độ **allow** (không che ai trong danh sách);
   chế độ block (chỉ che cái khớp) đã bỏ để không có đường nào dẫn tới việc không che.
 

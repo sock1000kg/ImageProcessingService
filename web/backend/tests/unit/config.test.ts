@@ -75,7 +75,7 @@ describe("Batch Config Schema and Defaults", () => {
   it("uses detection mode defaults unless thresholds are explicitly supplied", () => {
     expect(parseBatchConfig({ detectionMode: "max_privacy" })).toMatchObject({
       detectionMode: "max_privacy",
-      faceConfidenceThreshold: 0.06,
+      faceConfidenceThreshold: 0.08,
       plateConfidenceThreshold: 0.05,
     });
     expect(parseBatchConfig({ detectionMode: "max_privacy", faceConfidenceThreshold: 0.2 })).toMatchObject({

@@ -32,6 +32,11 @@ class InvalidInputFileError(ValueError):
     pass
 
 
+class TransientStorageError(RuntimeError):
+    """Storage was temporarily unreachable; the worker NAKs so the job is retried."""
+    pass
+
+
 class ImageRedactProcessor(BaseProcessor):
     """Processor for 'image-redact' job type.
 
@@ -49,7 +54,7 @@ class ImageRedactProcessor(BaseProcessor):
 
     def __init__(
         self,
-        model_name: str = "yolo26n-1280-e5-dashcam.pt",
+        model_name: str = "yolo26n-1280-e5-dashcam-clean.pt",
         face_embedding_model: str = "w600k_mbf.onnx",
         class_mapping: Optional[Dict[str, str]] = None,
         imgsz: int = 1280,
@@ -87,7 +92,7 @@ class ImageRedactProcessor(BaseProcessor):
         Complies with K8s RAM constraint (<= 1.5GB/Pod):
         - Holds only 1 YOLO model instance in memory at a time.
         - If target_model_name matches currently loaded model (e.g. consecutive jobs
-          sharing 'yolo26s-1280-e5-dashcam.pt' or 'yolo26n-1280-e5-dashcam.pt'),
+          sharing 'yolo26s-1280-e5-dashcam-clean.pt' or 'yolo26n-1280-e5-dashcam-clean.pt'),
           reuses the instance immediately with 0 reload latency and 0 extra RAM.
         - If a different model is requested, drops old model, forces garbage collection,
           and loads the new weights.

@@ -1,0 +1,9 @@
+# Optional: gives the video worker an NVIDIA GPU. Use it only on a machine with an NVIDIA GPU and the NVIDIA
+# container runtime; elsewhere a GPU request stops the container from starting (Docker has no "GPU if available").
+#   docker compose -f infra/docker-compose.yaml -f infra/docker-compose.gpu.yaml --profile app up -d
+# The Engine picks the GPU by itself when it can see one, and runs on CPU otherwise.
+# Video pool only: a 4 GB laptop GPU has room for one model, and video is where CPU hurts
+# (a 33 s 1440p clip took ~28 min on CPU).
+services:
+  video-worker:
+    gpus: all

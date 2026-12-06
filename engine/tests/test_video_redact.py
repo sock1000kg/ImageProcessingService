@@ -5,10 +5,13 @@ Tests run completely standalone without Docker, NATS, or GPU.
 import os
 import sys
 import time
+import shutil
 import tempfile
+import subprocess
 from typing import List, Optional, Tuple
 import numpy as np
 import cv2
+import pytest
 
 if sys.platform == "win32":
     try:
@@ -33,7 +36,6 @@ from src.processors.video_redact import (
     TrackManager,
     InvalidInputFileError,
     CandidatePool,
-    CANDIDATE_POOL_FACTOR,
 )
 from src.processors.face_embedding import FaceEmbedder
 from src.processors.whitelist import WhitelistReferenceError
@@ -139,6 +141,76 @@ def test_video_probe_invalid_input():
             os.remove(tmp_path)
 
 
+def test_needs_constant_frame_rate():
+    """A stream whose frames follow i / fps is CFR; dropped frames or a wrong nominal rate are not."""
+    fps = 30.0
+    base = [i / fps for i in range(90)]
+    jittered = [t + (0.001 if i % 2 else -0.001) for i, t in enumerate(base)]
+    assert VideoProbe.needs_constant_frame_rate(jittered, fps) is False
+
+    dropped = [t for i, t in enumerate(base) if not 30 <= i <= 44]
+    assert VideoProbe.needs_constant_frame_rate(dropped, fps) is True
+
+    assert VideoProbe.needs_constant_frame_rate(base, 120.0) is True
+    assert VideoProbe.needs_constant_frame_rate([0.0], fps) is False
+
+
+class _RecordingStorage:
+    """Minimal in-memory storage client that records uploads."""
+
+    def __init__(self) -> None:
+        self.uploads: List[Tuple[str, str, bytes, str]] = []
+
+    def upload_file(self, bucket: str, key: str, data: bytes, content_type: str) -> None:
+        """Record the uploaded object."""
+        self.uploads.append((bucket, key, data, content_type))
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is required to build a VFR clip")
+def test_vfr_input_is_converted_and_uploaded():
+    """A VFR upload becomes a CFR source.mp4 that both passes run on and that is uploaded as sourceKey."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        src = os.path.join(tmp_dir, "vfr.mp4")
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=3",
+                "-vf", r"select='not(between(n\,30\,44))'", "-fps_mode", "vfr",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", src,
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        with open(src, "rb") as f:
+            video_bytes = f.read()
+
+    storage = _RecordingStorage()
+    processor = VideoRedactProcessor(model_name="yolov8n-oiv7.pt", imgsz=640)
+    _, summary, _ = processor.process(
+        input_bytes=video_bytes,
+        params={},
+        output_key="b/j/result.mp4",
+        storage_client=storage,
+    )
+
+    source_uploads = [u for u in storage.uploads if u[1] == "b/j/source.mp4"]
+    assert len(source_uploads) == 1
+    assert source_uploads[0][0] == "results"
+    assert source_uploads[0][3] == "video/mp4"
+    assert summary["sourceKey"] == "b/j/source.mp4"
+
+    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
+        tmp.write(source_uploads[0][2])
+        source_path = tmp.name
+    try:
+        times = VideoProbe.frame_times_s(source_path)
+        metadata = VideoProbe.probe(source_path)
+        assert VideoProbe.needs_constant_frame_rate(times, metadata.fps) is False
+        assert summary["video"]["frames"] == len(times)
+    finally:
+        os.remove(source_path)
+
+
 def test_progress_throttler():
     """Verify ProgressThrottler enforces <= 1 event / 2 seconds rate limit (Contract §2B)."""
     print("Test 4: Kiểm tra giới hạn tần suất tiến độ (ProgressThrottler)...")
@@ -232,12 +304,44 @@ def test_track_manager_gap_exceeded():
     print(f"  -> PASS: Ghi nhận chính xác gapRanges: {gap} per Contract §3 B2.")
 
 
+def test_track_manager_fills_360ms_gap_but_splits_580ms():
+    """A 360 ms gap (frames 0 and 18 at 50 fps) stays one piece and is interpolated; 580 ms splits and records it."""
+    print("Test 6a: Kiểm tra nội suy khoảng mất dấu 360 ms và tách khoảng 580 ms...")
+    # 360 ms: frames 0 and 18 at 50 fps, 17 frames of dropout, within the 400 ms / 20-frame limit
+    mgr = TrackManager(fps=50.0, orig_w=640, orig_h=480)
+    mgr.add_detection(track_id=1, label="plate", frame_idx=0, frame_ms=0, box=[100, 100, 180, 160], confidence=0.9)
+    mgr.add_detection(track_id=1, label="plate", frame_idx=18, frame_ms=360, box=[440, 100, 520, 160], confidence=0.9)
+    mgr.interpolate_gaps()
+
+    assert len(mgr.tracks) == 1, f"360 ms gap must stay one piece, got tracks {list(mgr.tracks)}"
+    track = mgr.tracks[1]
+    for f in range(1, 18):
+        assert f in track.detections, f"Frame {f} should be interpolated"
+        assert track.detections[f].is_interpolated is True
+    assert track.gap_ranges == [], f"Expected no gap_ranges, got {track.gap_ranges}"
+
+    # 580 ms: frames 0 and 30 at 50 fps, 29 frames of dropout, longer than the 20-frame limit
+    mgr_long = TrackManager(fps=50.0, orig_w=640, orig_h=480)
+    mgr_long.add_detection(track_id=2, label="plate", frame_idx=0, frame_ms=0, box=[100, 100, 180, 160], confidence=0.9)
+    mgr_long.add_detection(track_id=2, label="plate", frame_idx=30, frame_ms=580, box=[440, 100, 520, 160], confidence=0.9)
+    mgr_long.interpolate_gaps()
+
+    pieces = [t for tid, t in mgr_long.tracks.items() if tid >= TrackManager.SPLIT_ID_START]
+    assert len(pieces) == 1, f"580 ms gap must split into a new piece, got tracks {list(mgr_long.tracks)}"
+    first = mgr_long.tracks[2]
+    assert sorted(first.detections) == [0], sorted(first.detections)
+    for f in range(1, 30):
+        assert f not in first.detections, f"Frame {f} must not be interpolated across a 580 ms gap"
+    assert first.gap_ranges == [[20, 580]], first.gap_ranges  # frames 1..29 at 50 fps
+    print("  -> PASS: 360 ms nội suy trong một piece; 580 ms tách piece và ghi gap_ranges.")
+
+
 def test_max_gap_frames_scaling():
     """Verify max_gap_frames_for_fps calculation and frame-rate adaptive gap bridging."""
     print("Test 6b: Kiểm tra hàm tính gap nội suy theo FPS (max_gap_frames_for_fps)...")
-    # max_gap_frames_for_fps returns 5 at 30, 10 at 59.94, and at least 1 at a very low frame rate
-    assert max_gap_frames_for_fps(30.0) == 5, f"Expected 5 at 30 fps, got {max_gap_frames_for_fps(30.0)}"
-    assert max_gap_frames_for_fps(59.94) == 10, f"Expected 10 at 59.94 fps, got {max_gap_frames_for_fps(59.94)}"
+    # The 400 ms limit is 12 frames at 30 fps, 24 at 59.94, and at least 1 at a very low frame rate
+    assert max_gap_frames_for_fps(30.0) == 12, f"Expected 12 at 30 fps, got {max_gap_frames_for_fps(30.0)}"
+    assert max_gap_frames_for_fps(59.94) == 24, f"Expected 24 at 59.94 fps, got {max_gap_frames_for_fps(59.94)}"
     assert max_gap_frames_for_fps(1.0) >= 1, f"Expected >= 1 at 1 fps, got {max_gap_frames_for_fps(1.0)}"
     assert max_gap_frames_for_fps(0.1) >= 1, f"Expected >= 1 at 0.1 fps, got {max_gap_frames_for_fps(0.1)}"
 
@@ -252,17 +356,74 @@ def test_max_gap_frames_scaling():
         assert f in track_60.detections, f"Frame {f} should be interpolated at 60 fps"
     assert len(track_60.gap_ranges) == 0, f"Expected 0 gap ranges at 60 fps, got {track_60.gap_ranges}"
 
-    # A manager at 30 fps records the same 8-frame dropout as a gap
+    # At 30 fps a 10-frame dropout (333 ms) is now inside the 400 ms limit and is bridged
+    mgr_30_bridged = TrackManager(fps=30.0, orig_w=640, orig_h=480)
+    mgr_30_bridged.add_detection(track_id=1, label="face", frame_idx=10, frame_ms=333, box=[100, 100, 200, 200], confidence=0.90)
+    mgr_30_bridged.add_detection(track_id=1, label="face", frame_idx=21, frame_ms=700, box=[180, 180, 280, 280], confidence=0.85)
+    mgr_30_bridged.interpolate_gaps()
+    track_30_bridged = mgr_30_bridged.tracks[1]
+    for f in range(11, 21):
+        assert f in track_30_bridged.detections, f"Frame {f} should be interpolated at 30 fps (10-frame gap)"
+    assert len(track_30_bridged.gap_ranges) == 0
+
+    # A 14-frame dropout at 30 fps exceeds the 12-frame limit and is recorded as a gap
     mgr_30 = TrackManager(fps=30.0, orig_w=640, orig_h=480)
     mgr_30.add_detection(track_id=1, label="face", frame_idx=10, frame_ms=333, box=[100, 100, 200, 200], confidence=0.90)
-    # same 8-frame dropout: frames 11 to 18
-    mgr_30.add_detection(track_id=1, label="face", frame_idx=19, frame_ms=633, box=[180, 180, 280, 280], confidence=0.85)
+    # 14-frame dropout: frames 11 to 24
+    mgr_30.add_detection(track_id=1, label="face", frame_idx=25, frame_ms=833, box=[180, 180, 280, 280], confidence=0.85)
     mgr_30.interpolate_gaps()
     track_30 = mgr_30.tracks[1]
-    for f in range(11, 19):
+    for f in range(11, 25):
         assert f not in track_30.detections, f"Frame {f} should NOT be interpolated at 30 fps"
     assert len(track_30.gap_ranges) == 1, f"Expected 1 gap range at 30 fps, got {track_30.gap_ranges}"
-    print("  -> PASS: Gap limit scales chính xác theo frame rate (60 fps bridge 8 frames, 30 fps record gap).")
+    print("  -> PASS: Gap limit scales chính xác theo frame rate (60 fps bridge 8 frames, 30 fps bridge 10, record 14).")
+
+
+class _FakeDetections:
+    """The detection batch fields ByteTrack reads, plus xyxy for _tracked_and_untracked."""
+
+    def __init__(self, boxes, confs):
+        self.xyxy = np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
+        self.conf = np.asarray(confs, dtype=np.float32)
+        self.cls = np.zeros(len(self.conf), dtype=np.float32)
+        w = self.xyxy[:, 2] - self.xyxy[:, 0]
+        h = self.xyxy[:, 3] - self.xyxy[:, 1]
+        self.xywh = np.stack([self.xyxy[:, 0] + w / 2, self.xyxy[:, 1] + h / 2, w, h], axis=1)
+
+    def __len__(self):
+        return len(self.conf)
+
+    def __getitem__(self, mask):
+        return _FakeDetections(self.xyxy[mask], self.conf[mask])
+
+
+def _frame_track_ids(processor, tracker, boxes, confs=0.7):
+    """Run one frame through the tracker and return (box, track_id) rows."""
+    det = _FakeDetections(boxes, [confs] * len(boxes))
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    return processor._tracked_and_untracked(tracker, det, frame)
+
+
+def test_tracker_does_not_cross_match():
+    """Two still boxes 400 px apart keep two distinct track IDs."""
+    print("Test 6d: Kiểm tra tracker không gán chéo hai box cách xa...")
+    processor = VideoRedactProcessor()
+    tracker = processor._make_tracker(fps=50, floor=0.1, track_low_thresh=0.05)
+
+    ids_per_frame = []
+    for _ in range(6):
+        rows = _frame_track_ids(
+            processor,
+            tracker,
+            [[100.0, 100.0, 180.0, 160.0], [500.0, 100.0, 580.0, 160.0]],
+        )
+        assert len(rows) == 2, rows
+        ids_per_frame.append({row[1] for row in rows})
+
+    all_ids = set().union(*ids_per_frame)
+    assert None not in all_ids, ids_per_frame
+    assert len(all_ids) == 2, f"Expected two distinct track IDs, got {all_ids}"
+    print(f"  -> PASS: Hai box cách 400 px giữ hai ID riêng: {sorted(all_ids)}.")
 
 
 def test_track_manager_low_confidence_ranges():
@@ -285,6 +446,22 @@ def test_track_manager_low_confidence_ranges():
     assert len(track.low_confidence_ranges) == 1
     assert track.low_confidence_ranges[0] == [40, 120], f"Expected [40, 120], got {track.low_confidence_ranges[0]}"
     print("  -> PASS: Gom dải lowConfidenceRanges [40, 120]ms chính xác.")
+
+
+def test_filled_frames_are_not_low_confidence():
+    """Test 7b: frames filled across a dropout do not count as low confidence, and they end a low-confidence range."""
+    mgr = TrackManager(fps=25.0, orig_w=640, orig_h=480)
+    box = [50, 50, 100, 100]
+    # Seen at 0-1, low at 2, lost at 3-6 (160 ms, filled), low at 7, normal at 8.
+    for frame, conf in [(0, 0.9), (1, 0.9), (2, 0.2), (7, 0.2), (8, 0.9)]:
+        mgr.add_detection(track_id=1, label="plate", frame_idx=frame, frame_ms=frame * 40, box=box, confidence=conf)
+    mgr.interpolate_gaps()
+    assert all(mgr.tracks[1].detections[f].is_interpolated for f in range(3, 7))
+
+    mgr.compute_ranges(review_threshold=0.25)
+
+    assert mgr.tracks[1].low_confidence_ranges == [[80, 80], [280, 280]], mgr.tracks[1].low_confidence_ranges
+    assert mgr.tracks[1].gap_ranges == []
 
 
 def test_track_best_frame_selection():
@@ -324,16 +501,16 @@ def test_track_split_after_long_gap():
     assert mgr.has_track(3)  # the tracker id still resolves (to its current piece)
 
 
-def test_plate_ocr_reads_widest_crops():
-    """A plate track keeps its widest crops for the allow-list OCR, not its first frames (the plate coming into view)."""
+def test_plate_ocr_prefers_wide_sharp_crops():
+    """A plate track ranks its crops by width x sharpness: a wide but blurred crop loses to a narrower sharp one."""
     track = Track(track_id=7, label="plate")
-    # The plate comes into view small, then grows: widths 20, 30, then 45..120 px
-    for i, w in enumerate([20, 30, 45, 60, 50, 120, 90, 70, 100]):
+    # (width, sharpness): the widest crop is blurred; the plate grows into view at first.
+    for i, (w, sharp) in enumerate([(20, 900), (30, 900), (120, 50), (60, 900), (70, 900), (90, 900)]):
         roi = np.full((20, w, 3), i, dtype=np.uint8)
         track.add_detection(frame_idx=i, frame_ms=i * 40, box=[0, 0, w, 20], confidence=0.6, orig_w=640, orig_h=480,
-                            plate_roi=roi)
-    widths = sorted(c.crop.shape[1] for c in track.plate_pool.ordered())
-    assert widths == [60, 70, 90, 100, 120], widths  # the 5 widest of the whole track
+                            plate_roi=roi, sharpness=sharp)
+    widths = [c.crop.shape[1] for c in track.plate_pool.pick()]
+    assert widths[:3] == [90, 70, 60], widths  # sharp and wide first; the blurred 120 px crop ranks below them
 
 
 class CountingPlateManager:
@@ -547,6 +724,10 @@ def test_whitelist_reference_error_propagation():
         },
     }
 
+    # A bad reference must fail the job before the tracking pass, which is most of a video's processing time.
+    tracking_ran = []
+    processor._track_pass = lambda **kwargs: tracking_ran.append(True)
+
     try:
         processor.process(
             input_bytes=video_bytes,
@@ -556,6 +737,7 @@ def test_whitelist_reference_error_propagation():
         assert False, "Should have raised WhitelistReferenceError"
     except WhitelistReferenceError as e:
         assert "empty" in str(e) or "invalid" in str(e).lower()
+        assert not tracking_ran, "The tracking pass ran before the reference photos were checked"
         print(f"  -> PASS: Ném đúng WhitelistReferenceError: {e}")
 
 
@@ -872,13 +1054,13 @@ def test_spatial_temporal_plate_whitelist_inheritance():
     t1.plate_text = "51F234780"
 
     # Track 2: Fragmented continuation of Track 1 (frames 33..60), spatially adjacent (IoU > 0.5)
-    # Blurred OCR -> initially unwhitelisted
+    # Blurred OCR read part of the owner's plate (5 characters in a row, too few to match) -> initially unwhitelisted
     for f in range(33, 60):
         track_mgr.add_detection(track_id=2, label="plate", frame_idx=f, frame_ms=f * 33, box=[805, 605, 955, 705], confidence=0.85)
     t2 = track_mgr.tracks[2]
     t2.whitelisted = False
     t2.redacted = True
-    t2.plate_text = None
+    t2.plate_text = "F2347"
 
     # Track 3: Foreign vehicle on the left side of the street (frames 30..60) -> should NOT inherit
     for f in range(30, 60):
@@ -894,7 +1076,7 @@ def test_spatial_temporal_plate_whitelist_inheritance():
     # Verify Track 2 inherited Whitelist
     assert t2.whitelisted is True, "Track 2 should inherit whitelist from contiguous Track 1"
     assert t2.redacted is False, "Track 2 should not be redacted"
-    assert t2.plate_text == "51F234780"
+    assert t2.plate_text == "F2347"
 
     # Verify Track 3 stays redacted
     assert t3.whitelisted is False, "Foreign Track 3 must not inherit whitelist"
@@ -908,9 +1090,23 @@ def test_spatial_temporal_plate_whitelist_inheritance():
     t4.redacted = True
     t4.plate_text = "0122"
 
+    # Track 5: unreadable plate right after Track 1 -> MUST NOT inherit (it may be a stranger's plate)
+    for f in range(31, 45):
+        track_mgr.add_detection(track_id=5, label="plate", frame_idx=f, frame_ms=f * 33, box=[800, 600, 950, 700], confidence=0.60)
+    t5 = track_mgr.tracks[5]
+    t5.plate_text = None
+
+    # Track 6: shares only the province code and series ("51F2", 4 characters) -> MUST NOT inherit
+    for f in range(31, 45):
+        track_mgr.add_detection(track_id=6, label="plate", frame_idx=f, frame_ms=f * 33, box=[802, 602, 952, 702], confidence=0.60)
+    t6 = track_mgr.tracks[6]
+    t6.plate_text = "51F20019"
+
     processor._evaluate_plate_whitelist(track_mgr=track_mgr, whitelist_plates=["51F2-347.80"])
     assert t4.whitelisted is False, "Stranger vehicle with conflicting plate text must NOT inherit whitelist"
     assert t4.redacted is True, "Stranger vehicle must remain redacted"
+    assert t5.whitelisted is False, "An unreadable plate must NOT inherit whitelist"
+    assert t6.whitelisted is False, "Sharing only the province and series must NOT inherit whitelist"
     print("  -> PASS: Track kế thừa Whitelist thành công, xe lạ giữ nguyên chế độ che an toàn.")
 
 
@@ -1230,8 +1426,8 @@ def test_detection_mode_selects_model_and_thresholds():
         # Maximum privacy: the bigger model and its lower thresholds.
         processor._model = object()  # stands in for the loaded Fast model
         summary = run({"mode": "max_privacy"})
-        assert "yolo26s" in summary["model"] and "max_privacy:face=0.06,plate=0.05" in summary["model"], summary["model"]
-        assert seen["thresholds"] == {"face": 0.06, "plate": 0.05}
+        assert "yolo26s" in summary["model"] and "max_privacy:face=0.08,plate=0.05" in summary["model"], summary["model"]
+        assert seen["thresholds"] == {"face": 0.08, "plate": 0.05}
         assert seen["imgsz"] == 1280
         assert processor._model is None, "the loaded model must be dropped when the weights change"
 
@@ -1645,6 +1841,7 @@ def test_face_distance_has_no_floor_unlike_plates():
     track_mgr_plate.tracks[20].whitelisted = False
     track_mgr_plate.tracks[20].redacted = True
 
+    track_mgr_plate.tracks[20].plate_text = "F1234"  # partial read of the owner's plate (PLATE_INHERIT_MIN_SHARED_CHARS)
     processor._evaluate_plate_whitelist(track_mgr=track_mgr_plate, whitelist_plates=["51F1-23.45"])
     t_plate_cand = track_mgr_plate.tracks[20]
     assert t_plate_cand.whitelisted is True, "Plate candidate 80px away must inherit due to 90px floor"
@@ -1672,6 +1869,7 @@ def test_time_based_gap_replaces_frame_clamp():
         mgr_60fps.add_detection(track_id=2, label="plate", frame_idx=f, frame_ms=int(f * 1000 / 60),
                                 box=[500, 500, 650, 600], confidence=0.85)
 
+    mgr_60fps.tracks[2].plate_text = "F1234"  # partial read of the owner's plate (PLATE_INHERIT_MIN_SHARED_CHARS)
     processor._evaluate_plate_whitelist(track_mgr=mgr_60fps, whitelist_plates=["51F1-23.45"])
     assert mgr_60fps.tracks[2].whitelisted is True, "At 60 fps, 80-frame gap (1.33s) must inherit under 1.5s rule"
     assert mgr_60fps.tracks[2].inherited_from == 1
@@ -1690,6 +1888,7 @@ def test_time_based_gap_replaces_frame_clamp():
         mgr_8fps.add_detection(track_id=4, label="plate", frame_idx=f, frame_ms=int(f * 1000 / 8),
                                box=[500, 500, 650, 600], confidence=0.85)
 
+    mgr_8fps.tracks[4].plate_text = "F1234"  # partial read of the owner's plate (PLATE_INHERIT_MIN_SHARED_CHARS)
     processor._evaluate_plate_whitelist(track_mgr=mgr_8fps, whitelist_plates=["51F1-23.45"])
     assert mgr_8fps.tracks[4].whitelisted is False, "At 8 fps, 13-frame gap (1.625s) must NOT inherit"
     assert mgr_8fps.tracks[4].redacted is True
@@ -1715,35 +1914,110 @@ def test_extract_embedding_matches_step_composition():
     print("  -> PASS: extract_embedding khớp hoàn toàn với tổ hợp align_crop / resize_crop / embed_aligned.")
 
 
-def test_candidate_pool_spreads_over_time():
-    """Verify CandidatePool retains crops spread across time windows even when high scores cluster in one window."""
-    pool = CandidatePool(top_n=2, capacity=6, window_ms=500)
-    for i in range(20):
-        crop = np.zeros((4, 4, 3), np.uint8)
-        score = float(100 + i if i >= 15 else i)
-        pool.add(frame_idx=i, frame_ms=i * 100, crop=crop, score=score)
-    assert {c.frame_ms // 500 for c in pool.ordered()[:4]} == {0, 1, 2, 3}
+def _crop() -> np.ndarray:
+    return np.zeros((4, 4, 3), np.uint8)
+
+
+def test_candidate_pool_picks_one_per_part():
+    """A long track gets one crop from each of its n time parts, even when its best crops all sit in one stretch."""
+    pool = CandidatePool(n=5, window_ms=500)
+    # 10 s at 10 fps: the best scores (100+) are all in the first second, as for a plate that is widest while blurred.
+    for i in range(100):
+        pool.add(frame_idx=i, frame_ms=i * 100, crop=_crop(), score=float(100 + i if i < 10 else i % 7))
+    picks = pool.pick()
+    assert len(picks) == 5
+    assert sorted(c.frame_ms // 2000 for c in picks) == [0, 1, 2, 3, 4]  # one per 2 s fifth
+    assert picks[0].score == 109  # best first
+
+
+def test_candidate_pool_spread_rule_skips_a_neighbour_across_the_border():
+    """A part's best crop right after the previous part's pick gives way to the part's best crop further on."""
+    pool = CandidatePool(n=2, window_ms=500)
+    scores = {0: 1, 500: 9, 1000: 8, 1500: 2}  # windows 0..3: parts [0, 1] and [2, 3]; picks 500 then 1000 are adjacent
+    for ms, score in scores.items():
+        pool.add(frame_idx=ms // 100, frame_ms=ms, crop=_crop(), score=float(score))
+    assert sorted(c.frame_ms for c in pool.pick()) == [500, 1500]
 
 
 def test_candidate_pool_tops_up_short_track():
-    """Verify CandidatePool tops up candidates up to top_n even for short tracks in a single time window."""
-    pool = CandidatePool(top_n=5)
+    """A track with fewer windows than n still gets n crops: its best overall, best first."""
+    pool = CandidatePool(n=5)
     for i in range(6):
-        crop = np.zeros((4, 4, 3), np.uint8)
-        pool.add(frame_idx=i, frame_ms=i * 40, crop=crop, score=float(i))
-    assert len(pool.ordered()) == 5
-    assert [c.score for c in pool.ordered()] == [5, 4, 3, 2, 1]
+        pool.add(frame_idx=i, frame_ms=i * 40, crop=_crop(), score=float(i))
+    assert [c.score for c in pool.pick()] == [5, 4, 3, 2, 1]
 
 
-def test_candidate_pool_is_bounded_and_keeps_best():
-    """Verify CandidatePool bounds memory at CANDIDATE_POOL_FACTOR x top_n while preserving the track's highest score crop."""
-    pool = CandidatePool(top_n=5)
-    for i in range(100):
-        crop = np.zeros((4, 4, 3), np.uint8)
-        score = float((i * 37) % 100)
-        pool.add(frame_idx=i, frame_ms=i * 100, crop=crop, score=score)
-    assert len(pool) <= CANDIDATE_POOL_FACTOR * 5
-    assert 99 in [c.score for c in pool.ordered()]
+def test_candidate_pool_merges_windows_on_long_tracks():
+    """Past max_windows, neighbouring windows merge: memory stays bounded, the whole track stays covered."""
+    pool = CandidatePool(n=3, window_ms=500, max_windows=10)
+    for i in range(40):  # 40 windows of 500 ms (20 s)
+        pool.add(frame_idx=i, frame_ms=i * 500, crop=_crop(), score=float((i * 37) % 40))
+    assert len(pool) <= 10 + 3
+    picks = pool.pick()
+    assert max(c.score for c in picks) == 39  # the best crop of the track survives the merges
+    assert min(c.frame_ms for c in picks) < 20000 / 3 and max(c.frame_ms for c in picks) >= 2 * 20000 / 3
+
+
+def test_new_object_first_frame_keeps_tracker_id():
+    """Verify an object's first frame keeps ByteTrack's own id instead of getting a stand-in id."""
+    from ultralytics.engine.results import Boxes
+
+    proc = VideoRedactProcessor()
+    tracker = proc._make_tracker(fps=25.0, floor=0.25, track_low_thresh=0.05)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+
+    def detections(rows):
+        return Boxes(np.array(rows, dtype=np.float32), orig_shape=(720, 1280)).numpy()
+
+    proc._tracked_and_untracked(tracker, detections(np.zeros((0, 6), dtype=np.float32)), frame)
+    frame2 = proc._tracked_and_untracked(tracker, detections([[100, 100, 200, 200, 0.9, 0]]), frame)
+    frame3 = proc._tracked_and_untracked(tracker, detections([[100, 100, 200, 200, 0.9, 0]]), frame)
+
+    assert len(frame2) == 1
+    id2 = frame2[0][1]
+    assert id2 is not None, "first frame of a new object must keep ByteTrack's id"
+    assert len(frame3) == 1
+    assert frame3[0][1] == id2, "the object must keep the same id on the next frame"
+
+
+def test_low_confidence_object_keeps_one_track_id():
+    """A still box at Max privacy confidence (0.2) keeps one track id across frames instead of a new id per frame."""
+    from ultralytics.engine.results import Boxes
+
+    tracker = VideoRedactProcessor()._make_tracker(fps=25.0, floor=0.05, track_low_thresh=0.05)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    empty = Boxes(np.zeros((0, 6), dtype=np.float32), orig_shape=(720, 1280)).numpy()
+    VideoRedactProcessor._tracked_and_untracked(tracker, empty, frame)
+    ids = []
+    for step in range(5):
+        det = Boxes(
+            np.array([[100 + step, 100, 160 + step, 140, 0.2, 0]], dtype=np.float32), orig_shape=(720, 1280)
+        ).numpy()
+        rows = VideoRedactProcessor._tracked_and_untracked(tracker, det, frame)
+        assert len(rows) == 1
+        ids.append(rows[0][1])
+    assert ids[0] is not None and len(set(ids)) == 1, ids
+
+
+def test_tracked_and_untracked_returns_each_detection_once():
+    """Verify every detection comes back exactly once when two new tracks are created on the same frame."""
+    from ultralytics.engine.results import Boxes
+
+    proc = VideoRedactProcessor()
+    tracker = proc._make_tracker(fps=25.0, floor=0.25, track_low_thresh=0.05)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+
+    def detections(rows):
+        return Boxes(np.array(rows, dtype=np.float32), orig_shape=(720, 1280)).numpy()
+
+    proc._tracked_and_untracked(tracker, detections(np.zeros((0, 6), dtype=np.float32)), frame)
+    rows = proc._tracked_and_untracked(
+        tracker,
+        detections([[100, 100, 200, 200, 0.9, 0], [400, 400, 500, 500, 0.9, 0]]),
+        frame,
+    )
+    assert len(rows) == 2
+    assert all(row[1] is not None for row in rows)
 
 
 if __name__ == "__main__":
@@ -1758,9 +2032,10 @@ if __name__ == "__main__":
     test_track_manager_gap_exceeded()
     test_max_gap_frames_scaling()
     test_track_manager_low_confidence_ranges()
+    test_filled_frames_are_not_low_confidence()
     test_track_best_frame_selection()
     test_track_split_after_long_gap()
-    test_plate_ocr_reads_widest_crops()
+    test_plate_ocr_prefers_wide_sharp_crops()
     test_plate_ocr_reads_only_the_pool()
     test_two_pass_video_redaction_pipeline()
     test_track_level_face_whitelist_matching()
@@ -1785,9 +2060,13 @@ if __name__ == "__main__":
     test_face_distance_has_no_floor_unlike_plates()
     test_time_based_gap_replaces_frame_clamp()
     test_extract_embedding_matches_step_composition()
-    test_candidate_pool_spreads_over_time()
+    test_candidate_pool_picks_one_per_part()
+    test_candidate_pool_spread_rule_skips_a_neighbour_across_the_border()
     test_candidate_pool_tops_up_short_track()
-    test_candidate_pool_is_bounded_and_keeps_best()
+    test_candidate_pool_merges_windows_on_long_tracks()
+    test_new_object_first_frame_keeps_tracker_id()
+    test_tracked_and_untracked_returns_each_detection_once()
+    test_low_confidence_object_keeps_one_track_id()
     print("==================================================")
-    print("✅ TOÀN BỘ 38/38 TEST CASES GIAI ĐOẠN 6 PASS 100%!")
+    print("✅ TOÀN BỘ 41/41 TEST CASES GIAI ĐOẠN 6 PASS 100%!")
     print("==================================================")

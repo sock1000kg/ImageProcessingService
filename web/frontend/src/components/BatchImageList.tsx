@@ -8,6 +8,7 @@ import { deleteJob } from "../api";
 import { Batch, Job, ReportImage } from "../types";
 import { DeleteBatchDialog } from "./DeleteBatchDialog";
 import { StatusBadge } from "./ui/StatusBadge";
+import { isVideoFilename } from "../utils/format";
 
 export interface BatchImageListProps {
   batch: Batch;
@@ -183,7 +184,7 @@ export function BatchImageList({ batch, report, selected, onSelect, onJobDeleted
                 type="button"
                 className="delete-item-button"
                 disabled={isActive}
-                title={isActive ? "Cannot delete while processing" : "Delete image"}
+                title={isActive ? "Cannot delete while processing" : `Delete ${fileKind(job)}`}
                 aria-label={`Delete ${job.originalFilename}`}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -199,12 +200,17 @@ export function BatchImageList({ batch, report, selected, onSelect, onJobDeleted
 
       <DeleteBatchDialog
         open={Boolean(deletingJob)}
-        title="Delete this image?"
+        title={`Delete this ${deletingJob ? fileKind(deletingJob) : "file"}?`}
         body="Original file and result will be removed. This cannot be undone."
-        confirmLabel="Delete image"
+        confirmLabel={`Delete ${deletingJob ? fileKind(deletingJob) : "file"}`}
         onCancel={() => setDeletingJob(null)}
         onConfirm={() => void handleConfirmDelete()}
       />
     </>
   );
+}
+
+/** "video" or "image", so delete prompts name what is actually being deleted. */
+function fileKind(job: Job): "video" | "image" {
+  return isVideoFilename(job.originalFilename) ? "video" : "image";
 }

@@ -7,9 +7,10 @@ from .base import (
     parse_mode_config,
     get_detection_mode_config,
 )
-from .image_redact import ImageRedactProcessor, InvalidInputFileError
+from .image_redact import ImageRedactProcessor, InvalidInputFileError, TransientStorageError
 from .image_render import ImageRenderProcessor
 from .video_redact import VideoRedactProcessor, VideoMetadata, VideoProbe
+from .video_render import VideoRenderProcessor
 from .whitelist import WhitelistManager, WhitelistReferenceError
 from .face_embedding import FaceEmbedder
 from .plate_ocr import PlateWhitelistManager, PlateOCRRecognizer, normalize_plate_text
@@ -18,7 +19,7 @@ from .plate_ocr import PlateWhitelistManager, PlateOCRRecognizer, normalize_plat
 def get_processor_registry(pool_type: Optional[str] = None) -> dict[str, BaseProcessor]:
     """Factory creating and registering available job processors for the current pool.
 
-    - For video-workers (consumer 'video-workers' / stream 'VIDEO_JOBS'): registers 'video-redact'.
+    - For video-workers (consumer 'video-workers' / stream 'VIDEO_JOBS'): registers 'video-redact' and 'video-render'.
     - For image-workers (consumer 'image-workers' / stream 'IMAGE_JOBS'): registers 'image-redact'.
     - If pool_type == 'all' or in testing: registers both.
     """
@@ -45,6 +46,7 @@ def get_processor_registry(pool_type: Optional[str] = None) -> dict[str, BasePro
             ffprobe_bin=settings.ffprobe_bin,
             tracker_config=settings.video_tracker,
         )
+        registry["video-render"] = VideoRenderProcessor(renderer=registry["video-redact"])
 
     return registry
 
@@ -57,9 +59,11 @@ __all__ = [
     "ImageRedactProcessor",
     "ImageRenderProcessor",
     "VideoRedactProcessor",
+    "VideoRenderProcessor",
     "VideoMetadata",
     "VideoProbe",
     "InvalidInputFileError",
+    "TransientStorageError",
     "WhitelistReferenceError",
     "WhitelistManager",
     "FaceEmbedder",

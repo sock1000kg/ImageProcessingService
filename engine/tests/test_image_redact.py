@@ -465,7 +465,7 @@ def test_detection_modes_and_model_swapping():
         output_key="test.jpg",
     )
     assert "yolo26s" in summary_max["model"]
-    assert "max_privacy:face=0.06,plate=0.05" in summary_max["model"]
+    assert "max_privacy:face=0.08,plate=0.05" in summary_max["model"]
     max_model_id = id(processor.model)
     assert fast_model_id != max_model_id, "Model instance must be swapped when changing weights"
     print(f"  ✅ Max privacy mode executed (swapped to yolo26s): {summary_max['model']}")

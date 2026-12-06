@@ -19,6 +19,7 @@ import { Batch, BatchReport, Job } from "../src/types";
 vi.mock("../src/hooks/usePresignedUrl", () => ({
   usePresignedUrl: vi.fn((path?: string | null) => ({
     url: path ? `http://localhost:9000/mock-${path}` : null,
+    forPath: path ?? null,
     loading: false,
     error: false,
   })),
@@ -488,7 +489,7 @@ describe("Batch review DOM and interaction tests (Task 72)", () => {
 
     // Player is gone and pause was called
     expect(screen.queryByLabelText(/^redacted/i)).toBeNull();
-    expect(pauseSpy).toHaveBeenCalled();
+    await waitFor(() => expect(pauseSpy).toHaveBeenCalled());
 
     resolveDelete();
   });

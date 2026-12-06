@@ -49,3 +49,9 @@ export function formatJobErrorMessage(error?: { code?: string; message?: string 
 export function isVideoFilename(filename: string): boolean {
   return filename.toLowerCase().endsWith(".mp4");
 }
+
+/** Milliseconds as m:ss.t (tenths), because flagged stretches are often under a second long. */
+export function formatClock(ms: number): string {
+  const tenths = Math.floor(ms / 100);
+  return `${Math.floor(tenths / 600)}:${String(Math.floor((tenths % 600) / 10)).padStart(2, "0")}.${tenths % 10}`;
+}

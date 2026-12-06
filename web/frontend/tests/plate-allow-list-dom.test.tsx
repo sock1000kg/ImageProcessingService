@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PlateAllowList } from "../src/components/PlateAllowList";
@@ -9,7 +9,9 @@ import { Job } from "../src/types";
 
 vi.mock("../src/hooks/usePresignedUrl", () => ({
   usePresignedUrl: vi.fn((path?: string | null) => ({
-    url: path ? "http://localhost/video.mp4" : null,
+    // One URL per path, as real signed URLs are: the player tells files apart by their URL.
+    url: path ? `http://localhost${path}.mp4` : null,
+    forPath: path ?? null,
     loading: false,
     error: false,
   })),
@@ -89,7 +91,7 @@ describe("VideoResultViewer", () => {
     expect(container.textContent).not.toContain("trackId");
   });
 
-  it("lists flagged tracks with their time span and jumps the video there when clicked", () => {
+  it("lists flagged tracks beside the video, and Start jumps to where one begins", () => {
     const { container } = render(
       <VideoResultViewer
         job={job({
@@ -123,11 +125,14 @@ describe("VideoResultViewer", () => {
     const video = container.querySelector("video") as HTMLVideoElement;
     video.pause = vi.fn();
 
-    fireEvent.click(screen.getByRole("button", { name: /face.*1:05.0.*1:10.0/i }));
+    // The Needs review list beside the video holds the track; selecting it offers Start.
+    const row = screen.getByText(/#1 face.*1:05\.0.*1:10\.0/i).closest("li")!;
+    fireEvent.click(row);
+    fireEvent.click(within(row).getByRole("button", { name: /^start$/i }));
 
-    // Jumps to the frame where the box was measured and draws it there.
-    expect(video.currentTime).toBe(66);
-    expect(container.querySelector("svg rect")).not.toBeNull();
+    // An older job has no per-frame boxes, so the jump goes to the track's start with no box drawn.
+    expect(video.currentTime).toBe(65);
+    expect(container.querySelector("svg rect")).toBeNull();
     expect(screen.getByText(/low confidence 0\.40/i)).toBeTruthy();
   });
 

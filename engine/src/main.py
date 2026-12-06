@@ -10,7 +10,7 @@ import nats.errors
 from .config import settings
 from .storage import StorageClient
 from .messaging import MessagingClient
-from .processors import get_processor_registry, InvalidInputFileError, WhitelistReferenceError
+from .processors import get_processor_registry, InvalidInputFileError, TransientStorageError, WhitelistReferenceError
 
 # Configure logging
 logging.basicConfig(
@@ -213,6 +213,9 @@ class EngineWorker:
                     job_id, "WHITELIST_REFERENCE_ERROR", str(e), stage="PROCESSING", batch_id=batch_id
                 )
                 await msg.ack()
+                return
+            except TransientStorageError as e:
+                await handle_transient_error("STORAGE_DOWNLOAD_ERROR", str(e), stage="PROCESSING")
                 return
             except Exception as e:
                 logger.exception(f"Inference error on job {job_id}: {e}")

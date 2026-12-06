@@ -1,7 +1,8 @@
 """Plate whitelist accuracy: does the Engine keep the owner's plate and redact everyone else's?
 
 Uses the Engine's own ``PlateOCRRecognizer`` (read + confidence) and ``PlateWhitelistManager.is_plate_match`` (the
-matcher), on the Vietnamese plates of ``eval_ocr.py`` (trungdinh-val + uet-handread, one-line and two-line mixed).
+matcher), on the Vietnamese plates of ``eval_ocr.py`` (trungdinh-val + uet-handread, one-line and two-line mixed),
+minus the 40 UET plates the Engine's reading method was chosen on (``whitelist_sets``): 576 plates.
 
 Every plate is its own owner: its labelled text is the whitelist entry, and its crop is the "photo of the owner's car".
 No repeated captures are needed, because the matcher only sees one OCR text and one whitelist entry.
@@ -31,6 +32,16 @@ from eval_ocr import load_sets  # noqa: E402  (also puts engine/ on sys.path)
 from src.processors.plate_ocr import DEFAULT_MIN_CONFIDENCE, PlateOCRRecognizer, PlateWhitelistManager  # noqa: E402
 
 KS = (1, 5, 20)
+# The first 40 uet-handread plates picked the Engine's reading method (ocr/results/README.md, steps 1-3), so the Engine
+# reads them right by construction. Left out so owner-kept is measured on plates the method was not tuned on.
+UET_SELECTION_SAMPLE = 40
+
+
+def whitelist_sets():
+    """``eval_ocr.load_sets()`` without the UET plates used to choose the reading method."""
+    sets = load_sets()
+    sets["uet-handread"] = sets["uet-handread"][UET_SELECTION_SAMPLE:]
+    return sets
 
 
 def read_all(items, limit):
@@ -117,7 +128,7 @@ def main():
     parser.add_argument("--min-confidence", type=float, default=DEFAULT_MIN_CONFIDENCE)
     args = parser.parse_args()
 
-    sets = load_sets()
+    sets = whitelist_sets()
     all_rows, results = [], {}
     for name, items in sets.items():
         rows = read_all(items, args.limit)

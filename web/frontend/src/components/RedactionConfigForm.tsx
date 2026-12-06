@@ -46,7 +46,7 @@ export type FormConfig = {
  */
 export const MODE_THRESHOLDS: Record<FormConfig["detectionMode"], { face: number; plate: number }> = {
   fast: { face: 0.17, plate: 0.11 },
-  max_privacy: { face: 0.06, plate: 0.05 },
+  max_privacy: { face: 0.08, plate: 0.05 },
 };
 
 export const DEFAULT_FORM_CONFIG: FormConfig = {
@@ -63,6 +63,32 @@ export const DEFAULT_FORM_CONFIG: FormConfig = {
   whitelistPlates: [],
   detectionMode: "fast",
 };
+
+/**
+ * Resolves initial edit-mode style, strength, and padding from a batch's stored config with safe defaults.
+ *
+ * Why: Shared by both image and video redaction editors so starting values and Engine Contract §2 bounds match.
+ */
+export function editRedactionDefaults(batchConfig?: Record<string, unknown> | null): {
+  style: RedactionStyle;
+  strength: number;
+  padding: number;
+} {
+  const rawStyle = batchConfig?.style;
+  const style: RedactionStyle =
+    rawStyle === "pixelate" || rawStyle === "blackout" || rawStyle === "blur" ? rawStyle : "blur";
+  const range = style === "pixelate" ? REDACTION_STRENGTH_RANGES.pixelate : REDACTION_STRENGTH_RANGES.blur;
+  const strength =
+    typeof batchConfig?.strength === "number" && !Number.isNaN(batchConfig.strength)
+      ? Math.min(range.max, Math.max(range.min, Math.round(batchConfig.strength)))
+      : range.default;
+  // Why: Clamp or fallback padding according to Engine Contract §2 bounds (0 to 0.5)
+  const padding =
+    typeof batchConfig?.padding === "number" && batchConfig.padding >= 0 && batchConfig.padding <= 0.5
+      ? batchConfig.padding
+      : DEFAULT_FORM_CONFIG.padding;
+  return { style, strength, padding };
+}
 
 /**
  * Maps a stored batch config object to form configuration fields with standard fallbacks.
@@ -250,7 +276,7 @@ export function RedactionConfigForm({ config, setConfig }: RedactionConfigFormPr
 
       <details className="advanced-settings">
         <summary>Advanced thresholds</summary>
-        <p className="preview-note">Higher = stricter</p>
+        <p className="preview-note">Detections below a confidence level are dropped</p>
         <div className="threshold-grid">
           {THRESHOLD_FIELDS.map(({ key, label, hint }) => (
             <label key={key}>

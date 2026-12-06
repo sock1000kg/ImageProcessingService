@@ -97,6 +97,10 @@ model Job {
   error            Json?
   whitelistRefs    Int[]     @default([]) @map("whitelist_refs")
   replacesJobId    String?   @map("replaces_job_id") @db.Uuid
+  // Set when the user marks the job reviewed; an edit makes a new job, so this resets (its output changed).
+  reviewedAt       DateTime? @map("reviewed_at") @db.Timestamptz
+  // Video: flagged tracks the user ticked off as reviewed. Track ids stay the same after an edit, so these carry over.
+  reviewedTrackIds Int[]     @default([]) @map("reviewed_track_ids")
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 

@@ -1,13 +1,13 @@
 {
  "exact only": {
   "rules": [],
-  "owner_kept": 0.901,
+  "owner_kept": 0.8941,
   "leak_by_whitelist_size": {
    "1": 1e-05,
    "5": 3e-05,
-   "20": 0.00012
+   "20": 0.00014
   },
-  "plates_matched_by_some_other": 0.0032,
+  "plates_matched_by_some_other": 0.0035,
   "examples": [
    {
     "plate": "86H7991",
@@ -29,13 +29,13 @@
    "fuzzy_screw",
    "province_tail"
   ],
-  "owner_kept": 0.9773,
+  "owner_kept": 0.9757,
   "leak_by_whitelist_size": {
-   "1": 0.00153,
-   "5": 0.00763,
-   "20": 0.02995
+   "1": 0.00169,
+   "5": 0.00841,
+   "20": 0.03294
   },
-  "plates_matched_by_some_other": 0.461,
+  "plates_matched_by_some_other": 0.4688,
   "examples": [
    {
     "plate": "29D163516",
@@ -63,13 +63,13 @@
   "rules": [
    "canon"
   ],
-  "owner_kept": 0.9205,
+  "owner_kept": 0.9149,
   "leak_by_whitelist_size": {
    "1": 1e-05,
    "5": 3e-05,
-   "20": 0.00012
+   "20": 0.00014
   },
-  "plates_matched_by_some_other": 0.0032,
+  "plates_matched_by_some_other": 0.0035,
   "examples": [
    {
     "plate": "86H7991",
@@ -87,13 +87,13 @@
   "rules": [
    "contain"
   ],
-  "owner_kept": 0.9286,
+  "owner_kept": 0.9236,
   "leak_by_whitelist_size": {
    "1": 1e-05,
    "5": 3e-05,
-   "20": 0.00012
+   "20": 0.00014
   },
-  "plates_matched_by_some_other": 0.0032,
+  "plates_matched_by_some_other": 0.0035,
   "examples": [
    {
     "plate": "86H7991",
@@ -111,13 +111,13 @@
   "rules": [
    "province_tail"
   ],
-  "owner_kept": 0.9432,
+  "owner_kept": 0.9392,
   "leak_by_whitelist_size": {
    "1": 2e-05,
-   "5": 0.0001,
-   "20": 0.00041
+   "5": 0.00012,
+   "20": 0.00048
   },
-  "plates_matched_by_some_other": 0.0114,
+  "plates_matched_by_some_other": 0.0122,
   "examples": [
    {
     "plate": "29D163516",
@@ -145,13 +145,13 @@
   "rules": [
    "fuzzy"
   ],
-  "owner_kept": 0.9692,
+  "owner_kept": 0.967,
   "leak_by_whitelist_size": {
-   "1": 0.00151,
-   "5": 0.00753,
-   "20": 0.02954
+   "1": 0.00167,
+   "5": 0.00829,
+   "20": 0.03247
   },
-  "plates_matched_by_some_other": 0.4545,
+  "plates_matched_by_some_other": 0.4618,
   "examples": [
    {
     "plate": "29D163516",
@@ -179,13 +179,13 @@
   "rules": [
    "fuzzy_screw"
   ],
-  "owner_kept": 0.9091,
+  "owner_kept": 0.9028,
   "leak_by_whitelist_size": {
    "1": 3e-05,
-   "5": 0.00013,
-   "20": 0.00053
+   "5": 0.00015,
+   "20": 0.0006
   },
-  "plates_matched_by_some_other": 0.0097,
+  "plates_matched_by_some_other": 0.0104,
   "examples": [
    {
     "plate": "59U135226",
@@ -216,13 +216,13 @@
    "fuzzy_screw",
    "province_tail"
   ],
-  "owner_kept": 0.9773,
+  "owner_kept": 0.9757,
   "leak_by_whitelist_size": {
-   "1": 0.00153,
-   "5": 0.00763,
-   "20": 0.02995
+   "1": 0.00169,
+   "5": 0.00841,
+   "20": 0.03294
   },
-  "plates_matched_by_some_other": 0.461,
+  "plates_matched_by_some_other": 0.4688,
   "examples": [
    {
     "plate": "29D163516",
@@ -253,13 +253,13 @@
    "fuzzy_screw",
    "province_tail"
   ],
-  "owner_kept": 0.9773,
+  "owner_kept": 0.9757,
   "leak_by_whitelist_size": {
-   "1": 0.00153,
-   "5": 0.00763,
-   "20": 0.02995
+   "1": 0.00169,
+   "5": 0.00841,
+   "20": 0.03294
   },
-  "plates_matched_by_some_other": 0.461,
+  "plates_matched_by_some_other": 0.4688,
   "examples": [
    {
     "plate": "29D163516",
@@ -290,13 +290,13 @@
    "fuzzy",
    "fuzzy_screw"
   ],
-  "owner_kept": 0.9773,
+  "owner_kept": 0.9757,
   "leak_by_whitelist_size": {
-   "1": 0.00153,
-   "5": 0.00763,
-   "20": 0.02995
+   "1": 0.00169,
+   "5": 0.00841,
+   "20": 0.03294
   },
-  "plates_matched_by_some_other": 0.461,
+  "plates_matched_by_some_other": 0.4688,
   "examples": [
    {
     "plate": "29D163516",
@@ -327,13 +327,13 @@
    "fuzzy_screw",
    "province_tail"
   ],
-  "owner_kept": 0.9562,
+  "owner_kept": 0.9531,
   "leak_by_whitelist_size": {
-   "1": 4e-05,
-   "5": 0.00021,
-   "20": 0.00082
+   "1": 5e-05,
+   "5": 0.00024,
+   "20": 0.00094
   },
-  "plates_matched_by_some_other": 0.0179,
+  "plates_matched_by_some_other": 0.0191,
   "examples": [
    {
     "plate": "29D163516",
@@ -364,13 +364,13 @@
    "fuzzy",
    "province_tail"
   ],
-  "owner_kept": 0.9756,
+  "owner_kept": 0.974,
   "leak_by_whitelist_size": {
-   "1": 0.00151,
-   "5": 0.00753,
-   "20": 0.02954
+   "1": 0.00167,
+   "5": 0.00829,
+   "20": 0.03247
   },
-  "plates_matched_by_some_other": 0.4545,
+  "plates_matched_by_some_other": 0.4618,
   "examples": [
    {
     "plate": "29D163516",
@@ -402,13 +402,13 @@
    "fuzzy_screw",
    "province_tail"
   ],
-  "owner_kept": 0.9773,
+  "owner_kept": 0.9757,
   "leak_by_whitelist_size": {
-   "1": 0.00015,
-   "5": 0.00074,
-   "20": 0.00295
+   "1": 0.00016,
+   "5": 0.00078,
+   "20": 0.00312
   },
-  "plates_matched_by_some_other": 0.0714,
+  "plates_matched_by_some_other": 0.0712,
   "examples": [
    {
     "plate": "29D163516",
@@ -440,13 +440,13 @@
    "fuzzy_screw",
    "province_tail"
   ],
-  "owner_kept": 0.974,
+  "owner_kept": 0.9722,
   "leak_by_whitelist_size": {
    "1": 3e-05,
-   "5": 0.00013,
-   "20": 0.00053
+   "5": 0.00015,
+   "20": 0.00061
   },
-  "plates_matched_by_some_other": 0.0146,
+  "plates_matched_by_some_other": 0.0156,
   "examples": [
    {
     "plate": "29D163516",
@@ -477,13 +477,13 @@
    "fuzzy",
    "fuzzy_screw"
   ],
-  "owner_kept": 0.974,
+  "owner_kept": 0.9722,
   "leak_by_whitelist_size": {
    "1": 2e-05,
-   "5": 9e-05,
-   "20": 0.00036
+   "5": 0.0001,
+   "20": 0.00041
   },
-  "plates_matched_by_some_other": 0.0097,
+  "plates_matched_by_some_other": 0.0104,
   "examples": [
    {
     "plate": "51V44579",

@@ -13,6 +13,7 @@ import { DeleteBatchDialog } from "./DeleteBatchDialog";
 import { ImageResultViewer } from "./ImageResultViewer";
 import { VideoResultViewer } from "./VideoResultViewer";
 import { Banner } from "./ui/Banner";
+import { scrollIntoViewGently } from "../utils/scroll";
 
 export interface BatchDetailsProps {
   batch: Batch;
@@ -40,10 +41,7 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
 
   const handleSelectReportImage = (jobId: string) => {
     setSelectedId(jobId);
-    const prefersReducedMotion =
-      typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-    const behavior: ScrollBehavior = prefersReducedMotion ? "auto" : "smooth";
-    detailsLayoutRef.current?.scrollIntoView?.({ behavior, block: "start" });
+    scrollIntoViewGently(detailsLayoutRef.current);
   };
 
   const isDraft = batch.status === "DRAFT" || !batch.startedAt;
@@ -53,7 +51,21 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
     [batch.jobs, selectedId],
   );
 
-  const jobsStatusKey = batch.jobs.map((job) => `${job.id}:${job.status}`).join(",");
+  // True while an edit of the selected job is still rendering, so a second edit cannot be started.
+  const editRunning = useMemo(
+    () =>
+      selected
+        ? batch.jobs.some(
+            (job) =>
+              job.replacesJobId === selected.id &&
+              (job.status === "PENDING" || job.status === "QUEUED" || job.status === "PROCESSING"),
+          )
+        : false,
+    [batch.jobs, selected],
+  );
+
+  // Reviewed is in the key because marking a job reviewed changes whether the report counts it as needing review.
+  const jobsStatusKey = batch.jobs.map((job) => `${job.id}:${job.status}:${Boolean(job.reviewed)}`).join(",");
 
   useEffect(() => {
     void getBatchReport(batch.id)
@@ -182,7 +194,18 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
 
         <div>
           {selected && isVideoFilename(selected.originalFilename) ? (
-            !deleting && <VideoResultViewer job={selected} detections={detections} onRetry={(job) => void retry(job)} />
+            !deleting && (
+              <VideoResultViewer
+                job={selected}
+                detections={detections}
+                onRetry={(job) => void retry(job)}
+                batchConfig={batch.config}
+                editRunning={editRunning}
+                onSelectJob={(id) => setSelectedId(id)}
+                onRefresh={onRefresh}
+                onError={(message) => onMessage(message, { variant: "error" })}
+              />
+            )
           ) : selected ? (
             <ImageResultViewer
               job={selected}

@@ -9,6 +9,11 @@ import { request } from "../api";
 
 export interface PresignedUrlState {
   url: string | null;
+  /**
+   * The path `url` was signed for. Why: when `path` changes, `url` still holds the previous path's URL until the new
+   * one arrives; a caller that must not mix files up (the video player) checks this instead of guessing.
+   */
+  forPath: string | null;
   loading: boolean;
   error: boolean;
 }
@@ -40,14 +45,14 @@ export function clearPresignedUrlCache(): void {
 export function usePresignedUrl(path?: string | null, revision = 0): PresignedUrlState {
   const getCachedState = (): PresignedUrlState => {
     if (!path) {
-      return { url: null, loading: false, error: false };
+      return { url: null, forPath: null, loading: false, error: false };
     }
     const cached = urlCache.get(path);
     // Why 30s threshold: Presigned URLs must not be reused when near expiration to avoid mid-flight 403s.
     if (cached && cached.revision === revision && Date.now() < cached.expiresAtMs - 30_000) {
-      return { url: cached.url, loading: false, error: false };
+      return { url: cached.url, forPath: path, loading: false, error: false };
     }
-    return { url: null, loading: true, error: false };
+    return { url: null, forPath: path, loading: true, error: false };
   };
 
   const [state, setState] = useState<PresignedUrlState>(getCachedState);
@@ -57,7 +62,7 @@ export function usePresignedUrl(path?: string | null, revision = 0): PresignedUr
   // <img> load error fetch a new URL once before showing the error.
   useEffect(() => {
     if (!path) {
-      setState({ url: null, loading: false, error: false });
+      setState({ url: null, forPath: null, loading: false, error: false });
       return;
     }
 
@@ -79,7 +84,7 @@ export function usePresignedUrl(path?: string | null, revision = 0): PresignedUr
       const cached = urlCache.get(path);
       if (!isRetry && cached && cached.revision === revision && Date.now() < cached.expiresAtMs - 30_000) {
         if (isMounted) {
-          setState({ url: cached.url, loading: false, error: false });
+          setState({ url: cached.url, forPath: path, loading: false, error: false });
           scheduleRefresh(cached.expiresAtMs);
         }
         return;
@@ -111,13 +116,13 @@ export function usePresignedUrl(path?: string | null, revision = 0): PresignedUr
         });
 
         if (isMounted) {
-          setState({ url: data.url, loading: false, error: false });
+          setState({ url: data.url, forPath: path, loading: false, error: false });
           scheduleRefresh(expiresAtMs);
         }
       } catch {
         inFlightRequests.delete(path);
         if (isMounted) {
-          setState({ url: null, loading: false, error: true });
+          setState({ url: null, forPath: path, loading: false, error: true });
         }
       }
     };
@@ -127,8 +132,10 @@ export function usePresignedUrl(path?: string | null, revision = 0): PresignedUr
     // Why capture listener: <img> error events do not bubble, but capture phase on window catches them.
     const handleCaptureError = (event: Event) => {
       const target = event.target as HTMLElement | null;
-      if (target && target.tagName === "IMG") {
-        const img = target as HTMLImageElement;
+      // A <video> gets the same one retry: a failed load (expired URL, dropped connection) otherwise leaves the player
+      // empty until the page is reloaded.
+      if (target && (target.tagName === "IMG" || target.tagName === "VIDEO")) {
+        const img = target as HTMLImageElement | HTMLVideoElement;
         const currentEntry = urlCache.get(path);
         if (currentEntry && (img.src === currentEntry.url || img.currentSrc === currentEntry.url)) {
           if (!currentEntry.retriedOnError) {
@@ -137,7 +144,7 @@ export function usePresignedUrl(path?: string | null, revision = 0): PresignedUr
           } else {
             // Already retried once, mark as error
             if (isMounted) {
-              setState({ url: null, loading: false, error: true });
+              setState({ url: null, forPath: path, loading: false, error: true });
             }
           }
         }

@@ -33,10 +33,14 @@ for folder in sorted(p for p in DATA.iterdir() if (p / "images/train").is_dir())
 
 inputs = {p.name: str(p) for p in INPUT.rglob("*") if p.is_file()}
 args = [inputs.get(a, a) for a in TRAIN_ARGS]
-Path("/kaggle/working/train.py").write_text(TRAIN_PY)
+# train.py keeps runs in <its folder>/../runs, so it must sit one level down for them to land in /kaggle/working
+# (the only folder Kaggle saves); at /kaggle/working/train.py they went to /kaggle/runs and were lost.
+SCRIPT = Path("/kaggle/working/detection/train.py")
+SCRIPT.parent.mkdir(exist_ok=True)
+SCRIPT.write_text(TRAIN_PY)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "ultralytics==__ULTRALYTICS__"], check=True)
 subprocess.run(
-    [sys.executable, "/kaggle/working/train.py", *args, "--data-dir", str(DATA)],
+    [sys.executable, str(SCRIPT), *args, "--data-dir", str(DATA)],
     check=True,
     cwd="/kaggle/working",
     env={**os.environ, "PYTHONUNBUFFERED": "1"},

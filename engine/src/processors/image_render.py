@@ -3,7 +3,7 @@ import io
 import os
 import time
 import logging
-from typing import Tuple, Dict, Any, Optional, Callable
+from typing import Tuple, Dict, Any, Optional, Callable, List
 import numpy as np
 import cv2
 from PIL import Image
@@ -17,6 +17,50 @@ from .base import (
 from .image_redact import InvalidInputFileError
 
 logger = logging.getLogger(__name__)
+
+
+def clamp_render_box(box: Any, where: str, width: int, height: int) -> List[int]:
+    """Validate a render bounding box and clamp it to image/video bounds.
+
+    Decides whether a user-provided box is a valid 4-element numeric rectangle
+    with positive area inside the frame, and returns clamped integer
+    ``[x1, y1, x2, y2]`` coordinates; raises ``InvalidInputFileError`` otherwise
+    so both ``image-render`` and ``video-render`` enforce the same bounds contract.
+    """
+    if not isinstance(box, (list, tuple)) or len(box) != 4:
+        raise InvalidInputFileError(
+            f"{where} must be a list/tuple of 4 numbers [x1, y1, x2, y2], got: {box}"
+        )
+
+    try:
+        raw_x1, raw_y1, raw_x2, raw_y2 = [float(c) for c in box]
+    except (ValueError, TypeError):
+        raise InvalidInputFileError(f"{where} coordinates must be numeric: {box}")
+
+    # Check for negative or inverted coordinates
+    if raw_x2 <= raw_x1 or raw_y2 <= raw_y1:
+        raise InvalidInputFileError(
+            f"{where} has invalid coordinates: [x1, y1, x2, y2]={box} (x2 <= x1 or y2 <= y1)"
+        )
+
+    # Check if box is completely outside image boundary
+    if raw_x2 <= 0 or raw_x1 >= width or raw_y2 <= 0 or raw_y1 >= height:
+        raise InvalidInputFileError(
+            f"{where} is completely outside image boundaries ({width}x{height}): {box}"
+        )
+
+    # Clamp coordinates to image boundaries (Contract §2C: Box ngoài biên ảnh thì cắt vào trong)
+    x1 = max(0, min(width, int(round(raw_x1))))
+    y1 = max(0, min(height, int(round(raw_y1))))
+    x2 = max(0, min(width, int(round(raw_x2))))
+    y2 = max(0, min(height, int(round(raw_y2))))
+
+    if x2 <= x1 or y2 <= y1:
+        raise InvalidInputFileError(
+            f"{where} has zero area after clamping to image bounds: {box}"
+        )
+
+    return [x1, y1, x2, y2]
 
 
 class ImageRenderProcessor(BaseProcessor):
@@ -137,38 +181,7 @@ class ImageRenderProcessor(BaseProcessor):
                 raise InvalidInputFileError(f"Box at index {idx} must be a dictionary, got {type(item).__name__}")
 
             box = item.get("box")
-            if not isinstance(box, (list, tuple)) or len(box) != 4:
-                raise InvalidInputFileError(
-                    f"Box at index {idx} must be a list/tuple of 4 numbers [x1, y1, x2, y2], got: {box}"
-                )
-
-            try:
-                raw_x1, raw_y1, raw_x2, raw_y2 = [float(c) for c in box]
-            except (ValueError, TypeError):
-                raise InvalidInputFileError(f"Box coordinates at index {idx} must be numeric: {box}")
-
-            # Check for negative or inverted coordinates
-            if raw_x2 <= raw_x1 or raw_y2 <= raw_y1:
-                raise InvalidInputFileError(
-                    f"Invalid box coordinates at index {idx}: [x1, y1, x2, y2]={box} (x2 <= x1 or y2 <= y1)"
-                )
-
-            # Check if box is completely outside image boundary
-            if raw_x2 <= 0 or raw_x1 >= orig_w or raw_y2 <= 0 or raw_y1 >= orig_h:
-                raise InvalidInputFileError(
-                    f"Box at index {idx} is completely outside image boundaries ({orig_w}x{orig_h}): {box}"
-                )
-
-            # Clamp coordinates to image boundaries (Contract §2C: Box ngoài biên ảnh thì cắt vào trong)
-            x1 = max(0, min(orig_w, int(round(raw_x1))))
-            y1 = max(0, min(orig_h, int(round(raw_y1))))
-            x2 = max(0, min(orig_w, int(round(raw_x2))))
-            y2 = max(0, min(orig_h, int(round(raw_y2))))
-
-            if x2 <= x1 or y2 <= y1:
-                raise InvalidInputFileError(
-                    f"Box at index {idx} has zero area after clamping to image bounds: {box}"
-                )
+            x1, y1, x2, y2 = clamp_render_box(box, f"Box at index {idx}", orig_w, orig_h)
 
             # Resolve per-box redaction style overrides
             box_style = str(item.get("style", default_style)).lower()

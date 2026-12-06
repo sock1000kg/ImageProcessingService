@@ -16,12 +16,14 @@ name: imgproc-local
 services:
   nats:
     image: nats:2.14.6-alpine
-    command: ["-js", "-m", "8222", "-sd", "/data"]
+    # nats-local.conf holds max_payload (no flag for it), matching the lab's 8MB
+    command: ["-c", "/etc/nats/local.conf", "-js", "-m", "8222", "-sd", "/data"]
     ports:
       - "4222:4222"
       - "8222:8222"
     volumes:
       - nats-data:/data
+      - ./nats-local.conf:/etc/nats/local.conf:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8222/healthz"]
       interval: 5s
@@ -148,6 +150,8 @@ services:
 
   video-worker:
     <<: *engine-worker
+    # No GPU here on purpose: asking for one fails on machines without an NVIDIA GPU. Add docker-compose.gpu.yaml
+    # to use one; without it the Engine runs on CPU.
     environment:
       <<: *engine-env
       NATS_STREAM_NAME: VIDEO_JOBS

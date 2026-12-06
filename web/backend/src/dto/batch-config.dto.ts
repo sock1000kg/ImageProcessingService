@@ -79,9 +79,11 @@ export const DEFAULT_REDACTION_STRENGTHS = {
   pixelate: 8,
 } as const;
 
+// Matches the Engine's MODE_FAST / MODE_MAX_PRIVACY. Max privacy's face 0.08 keeps its precision on the detection
+// bench above deface's at its default, so the mode is never less precise than deface.
 const DETECTION_MODE_THRESHOLDS: Record<DetectionMode, { face: number; plate: number }> = {
   fast: { face: 0.17, plate: 0.11 },
-  max_privacy: { face: 0.06, plate: 0.05 },
+  max_privacy: { face: 0.08, plate: 0.05 },
 };
 
 export function parseBatchConfig(raw: unknown): BatchConfig {

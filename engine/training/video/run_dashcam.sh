@@ -16,6 +16,8 @@ declare -A MODEL=(
   [fastnew]="MODE_FAST=$PWD/$K/e5-dashcam-n/runs/yolo26n-1280/e5-dashcam/weights/last.pt@1280:face=0.17,plate=0.11 fast"
   [maxneg]="MODE_MAX_PRIVACY=$PWD/$K/e5-dashcam-neg-s/runs/yolo26s-1280/e5-dashcam-neg/weights/last.pt@1280:face=0.06,plate=0.05 max_privacy"
   [fastneg]="MODE_FAST=$PWD/$K/e5-dashcam-neg-n/runs/yolo26n-1280/e5-dashcam-neg/weights/last.pt@1280:face=0.17,plate=0.11 fast"
+  [maxclean]="MODE_MAX_PRIVACY=$PWD/$K/imgproc-yolo26s-e5-dashcam-clean/runs/yolo26s-1280/e5-dashcam-clean/weights/last.pt@1280:face=0.06,plate=0.05 max_privacy"
+  [fastclean]="MODE_FAST=$PWD/$K/imgproc-yolo26n-e5-dashcam-clean2/runs/yolo26n-1280/e5-dashcam-clean/weights/last.pt@1280:face=0.17,plate=0.11 fast"
 )
 faces() { for r in "$1"/*.jpg; do printf -- '--face-ref %s ' "$r"; done; }
 # clip | video | owner args | --full (plates 0.9, faces 0.7)

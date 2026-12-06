@@ -105,6 +105,14 @@ async function handleEventMessage(message: JsMsg): Promise<void> {
 
   try {
     await applyJobEvent(validation.data);
+    // Clean whitelist before ACK so a crash between applying the event and cleanup is retried on redelivery.
+    if (validation.data.status === "COMPLETED" || validation.data.status === "FAILED") {
+      try {
+        await checkAndCleanBatchWhitelist(job.batchId);
+      } catch (error) {
+        console.error(`Failed to clean batch whitelist for ${job.batchId}`, error);
+      }
+    }
     // Positively acknowledge message once the event state update is committed to Postgres
     message.ack();
   } catch (error) {
@@ -113,14 +121,6 @@ async function handleEventMessage(message: JsMsg): Promise<void> {
     console.error("Failed to apply worker event; negatively acknowledging message", error);
     message.nak(5000);
     return;
-  }
-
-  if (validation.data.status === "COMPLETED" || validation.data.status === "FAILED") {
-    try {
-      await checkAndCleanBatchWhitelist(job.batchId);
-    } catch (error) {
-      console.error(`Failed to clean batch whitelist for ${job.batchId}`, error);
-    }
   }
 }
 

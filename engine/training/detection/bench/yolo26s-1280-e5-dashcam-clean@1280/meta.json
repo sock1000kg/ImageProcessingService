@@ -1,0 +1,8 @@
+{
+  "mode": "local",
+  "weights": "../kaggle-out/imgproc-yolo26s-e5-dashcam-clean/runs/yolo26s-1280/e5-dashcam-clean/weights/last.pt",
+  "imgsz": 1280,
+  "dataset": "max",
+  "confidence_threshold": 0.05,
+  "padding": 0.1
+}

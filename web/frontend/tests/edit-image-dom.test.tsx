@@ -155,25 +155,74 @@ describe("Task 93: 'Sửa ảnh' Redaction Editor (Frontend)", () => {
     it("ticking Reviewed hides the Needs review badge and saves it; unticking brings it back", async () => {
       const save = vi.spyOn(api, "setJobReview").mockResolvedValue({ job: { ...mockCompletedJob, reviewed: true } });
       const onRefresh = vi.fn().mockResolvedValue(undefined);
+      vi.spyOn(api, "getBatchReport").mockResolvedValue({
+        report: {
+          batchId: "batch-1",
+          status: "COMPLETED",
+          totals: {
+            images: 1,
+            completed: 1,
+            failed: 0,
+            faces: 2,
+            plates: 1,
+            redacted: 2,
+            whitelisted: 1,
+            lowConfidence: 0,
+          },
+          images: [
+            {
+              jobId: mockCompletedJob.id,
+              originalFilename: mockCompletedJob.originalFilename,
+              status: "COMPLETED",
+              counts: null,
+              detections: mockDetections,
+              needsReview: true,
+              reviewReasons: ["Low confidence"],
+              lowestRedactedConfidence: 0.95,
+              largestReviewFaceWidth: null,
+              reviewDetections: [],
+              model: null,
+              processingTimeMs: null,
+              similarityThreshold: null,
+              error: null,
+            },
+          ],
+          lowConfidenceDetections: [],
+          reviewImages: [
+            {
+              jobId: mockCompletedJob.id,
+              originalFilename: mockCompletedJob.originalFilename,
+              reviewReasons: ["Low confidence"],
+            },
+          ],
+          reviewDetections: [],
+        },
+      });
+      const mockBatch: Batch = {
+        id: "batch-1",
+        name: "Test Batch",
+        status: "COMPLETED",
+        config: { style: "blur", strength: 15 },
+        whitelistKeys: [],
+        whitelistDeletedAt: null,
+        createdAt: "2026-11-09T09:00:00Z",
+        jobs: [mockCompletedJob],
+      };
       render(
-        <ImageResultViewer
-          job={mockCompletedJob}
-          detections={mockDetections}
-          reviewReasons={["Low confidence"]}
-          onRetry={vi.fn()}
-          onRefresh={onRefresh}
-        />,
+        <MemoryRouter>
+          <BatchDetails batch={mockBatch} onRefresh={onRefresh} onDelete={vi.fn()} onMessage={vi.fn()} />
+        </MemoryRouter>,
       );
-      expect(screen.getByText(/needs review/i)).toBeDefined();
+      expect((await screen.findAllByText(/needs review/i)).length).toBeGreaterThan(0);
 
       const tick = screen.getByRole("checkbox", { name: /^reviewed$/i });
       fireEvent.click(tick);
-      expect(screen.queryByText(/needs review/i)).toBeNull();
+      expect(screen.getByText(/no items need review/i)).toBeDefined();
       await waitFor(() => expect(save).toHaveBeenCalledWith("job-1", { reviewed: true }));
-      expect(onRefresh).toHaveBeenCalled();
+      expect(onRefresh).not.toHaveBeenCalled();
 
       fireEvent.click(tick);
-      expect(screen.getByText(/needs review/i)).toBeDefined();
+      expect(screen.queryByText(/no items need review/i)).toBeNull();
     });
 
     it("is not offered for a job with nothing flagged", () => {
@@ -385,6 +434,43 @@ describe("Task 93: 'Sửa ảnh' Redaction Editor (Frontend)", () => {
       vi.spyOn(api, "editJob").mockResolvedValue({
         job: replacementJob,
       });
+      vi.spyOn(api, "getBatchReport").mockResolvedValue({
+        report: {
+          batchId: "batch-1",
+          status: "COMPLETED",
+          totals: {
+            images: 1,
+            completed: 1,
+            failed: 0,
+            faces: 2,
+            plates: 1,
+            redacted: 2,
+            whitelisted: 1,
+            lowConfidence: 0,
+          },
+          images: [
+            {
+              jobId: mockCompletedJob.id,
+              originalFilename: mockCompletedJob.originalFilename,
+              status: "COMPLETED",
+              counts: null,
+              detections: mockDetections,
+              needsReview: false,
+              reviewReasons: [],
+              lowestRedactedConfidence: 0.95,
+              largestReviewFaceWidth: null,
+              reviewDetections: [],
+              model: null,
+              processingTimeMs: null,
+              similarityThreshold: null,
+              error: null,
+            },
+          ],
+          lowConfidenceDetections: [],
+          reviewImages: [],
+          reviewDetections: [],
+        },
+      });
 
       const mockBatch: Batch = {
         id: "batch-1",
@@ -406,8 +492,10 @@ describe("Task 93: 'Sửa ảnh' Redaction Editor (Frontend)", () => {
         </MemoryRouter>,
       );
 
-      // Enter edit mode
-      fireEvent.click(screen.getByRole("button", { name: /edit redaction/i }));
+      // Wait for report detections to load before entering edit mode
+      const editBtn = screen.getByRole("button", { name: /edit redaction/i }) as HTMLButtonElement;
+      await waitFor(() => expect(editBtn.disabled).toBe(false));
+      fireEvent.click(editBtn);
 
       // Change redaction style to pixelate
       const styleSelect = screen.getByLabelText(/redaction style/i);

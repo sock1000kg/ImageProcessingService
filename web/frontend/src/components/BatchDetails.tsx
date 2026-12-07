@@ -1,11 +1,13 @@
 /**
  * Comprehensive batch workspace view displaying header, image navigator, viewer, and report.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ApiError, getBatchReport, getBatchZipUrl, retryJob, startBatch } from "../api";
-import { Batch, BatchReport as Report, Detection, Job, MessageHandler } from "../types";
+import { ApiError, getBatchZipUrl, retryJob, startBatch } from "../api";
+import { Batch, Job, MessageHandler } from "../types";
 import { formatJobErrorMessage, isVideoFilename } from "../utils/format";
+import { useBatchReport } from "../hooks/useBatch";
+import { useReview } from "../hooks/useReview";
 import { BatchHeader } from "./BatchHeader";
 import { BatchImageList } from "./BatchImageList";
 import { BatchReport } from "./BatchReport";
@@ -23,13 +25,16 @@ export interface BatchDetailsProps {
 }
 
 /**
- * Coordinates batch sub-views including report fetching, retry dispatching, and deletion confirmation.
+ * Coordinates batch sub-views including retry dispatching and deletion confirmation.
  */
-export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDetailsProps) {
+export function BatchDetails({ batch: loadedBatch, onRefresh, onDelete, onMessage }: BatchDetailsProps) {
   const navigate = useNavigate();
   const detailsLayoutRef = useRef<HTMLDivElement>(null);
+  const loadedReport = useBatchReport(loadedBatch);
+  const { batch, report, review } = useReview(loadedBatch, loadedReport, (message) =>
+    onMessage(message, { variant: "error" }),
+  );
   const [selectedId, setSelectedId] = useState(batch.jobs[0]?.id ?? null);
-  const [report, setReport] = useState<Report | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [missingFacesConfirm, setMissingFacesConfirm] = useState<{
@@ -64,15 +69,6 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
     [batch.jobs, selected],
   );
 
-  // Reviewed is in the key because marking a job reviewed changes whether the report counts it as needing review.
-  const jobsStatusKey = batch.jobs.map((job) => `${job.id}:${job.status}:${Boolean(job.reviewed)}`).join(",");
-
-  useEffect(() => {
-    void getBatchReport(batch.id)
-      .then((response) => setReport(response.report))
-      .catch(() => setReport(null));
-  }, [batch.id, jobsStatusKey]);
-
   const retry = async (job: Job, acceptMissingFaces = false) => {
     try {
       await retryJob(job.id, acceptMissingFaces ? { acceptMissingFaces: true } : undefined);
@@ -91,9 +87,8 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
   };
 
   const selectedReport = report?.images.find((item) => item.jobId === selected?.id);
-  const detections =
-    selectedReport?.detections ??
-    (Array.isArray(selected?.resultSummary?.detections) ? (selected.resultSummary.detections as Detection[]) : []);
+  const detections = selectedReport?.detections ?? [];
+  const detectionsReady = selectedReport?.status === "COMPLETED";
   const allowedPlates = Array.isArray(batch.config?.whitelistPlates)
     ? batch.config.whitelistPlates.filter((plate): plate is string => typeof plate === "string")
     : [];
@@ -203,6 +198,8 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
                 editRunning={editRunning}
                 onSelectJob={(id) => setSelectedId(id)}
                 onRefresh={onRefresh}
+                onReview={review}
+                detectionsReady={detectionsReady}
                 onError={(message) => onMessage(message, { variant: "error" })}
               />
             )
@@ -216,6 +213,8 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
               batchConfig={batch.config}
               onSelectJob={(id) => setSelectedId(id)}
               onRefresh={onRefresh}
+              onReview={review}
+              detectionsReady={detectionsReady}
               onError={(message) => onMessage(message, { variant: "error" })}
             />
           ) : null}

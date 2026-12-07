@@ -11,4 +11,4 @@ resources:
 # To upgrade: pick a tag from Docker Hub (socknot1000kg/imgproc-engine) and change newTag.
 images:
   - name: socknot1000kg/imgproc-engine
-    newTag: 1503efbdd61757623afba716a99b8fb6182a8108  # PR #61: face whitelist on tracks, one crop pool, x264 lookahead 10
+    newTag: c00172fcc24a3a813f75d0d8fa9476820aa60e1e  # PR #62: video editing, clean dashcam models, stricter plate inheritance

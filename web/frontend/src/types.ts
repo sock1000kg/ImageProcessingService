@@ -69,6 +69,7 @@ export type ReportImage = {
   counts: Record<string, number> | null;
   detections: Detection[];
   needsReview: boolean;
+  reviewed?: boolean;
   reviewReasons: ReviewReason[];
   reviewNotes?: string[];
   lowestRedactedConfidence: number | null;

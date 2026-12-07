@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/api";
+import { BatchDetails } from "../src/components/BatchDetails";
 import { VideoResultViewer } from "../src/components/VideoResultViewer";
 import { clearPresignedUrlCache } from "../src/hooks/usePresignedUrl";
 import { Detection, Job, TrackBoxesFile } from "../src/types";
@@ -717,13 +719,75 @@ describe("VideoResultViewer Edit mode", () => {
     const flagged = [
       {
         ...detections[0],
-        reviewReasons: ["lowConfidence"],
+        reviewReasons: ["Low confidence" as const],
         reviewNotes: ["low confidence at 0:00.5"],
         flaggedStartMs: 1200,
       },
       detections[1],
     ];
-    render(<VideoResultViewer job={baseJob} detections={flagged} onRetry={vi.fn()} />);
+    vi.spyOn(api, "getBatchReport").mockResolvedValue({
+      report: {
+        batchId: "batch-1",
+        status: "COMPLETED",
+        totals: {
+          images: 1,
+          completed: 1,
+          failed: 0,
+          faces: 2,
+          plates: 0,
+          redacted: 1,
+          whitelisted: 1,
+          lowConfidence: 1,
+        },
+        images: [
+          {
+            jobId: baseJob.id,
+            originalFilename: baseJob.originalFilename,
+            status: "COMPLETED",
+            counts: null,
+            detections: flagged,
+            needsReview: true,
+            reviewReasons: ["Low confidence"],
+            lowestRedactedConfidence: 0.94,
+            largestReviewFaceWidth: null,
+            reviewDetections: [],
+            model: null,
+            processingTimeMs: null,
+            similarityThreshold: null,
+            error: null,
+          },
+        ],
+        lowConfidenceDetections: [],
+        reviewImages: [
+          {
+            jobId: baseJob.id,
+            originalFilename: baseJob.originalFilename,
+            reviewReasons: ["Low confidence"],
+          },
+        ],
+        reviewDetections: [],
+      },
+    });
+    const batch = {
+      id: "batch-1",
+      name: "Video Batch",
+      status: "COMPLETED",
+      config: { style: "blur", strength: 15 },
+      whitelistKeys: [],
+      whitelistDeletedAt: null,
+      createdAt: "2026-11-09T09:00:00Z",
+      jobs: [baseJob],
+    };
+    render(
+      <MemoryRouter>
+        <BatchDetails
+          batch={batch}
+          onRefresh={vi.fn().mockResolvedValue(undefined)}
+          onDelete={vi.fn()}
+          onMessage={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
     const list = await screen.findByRole("list", { name: /detection list/i });
     const row = within(list)
       .getByText(/#1 face/i)
@@ -741,7 +805,7 @@ describe("VideoResultViewer Edit mode", () => {
 
     // The whole job can be marked reviewed too.
     fireEvent.click(screen.getByRole("checkbox", { name: /^reviewed$/i }));
-    await waitFor(() => expect(save).toHaveBeenCalledWith(baseJob.id, { reviewed: true }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(baseJob.id, expect.objectContaining({ reviewed: true })));
   });
 
   it("a track unflagged on the job shows unflagged in the Edit list", async () => {

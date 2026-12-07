@@ -66,7 +66,7 @@ function Topbar() {
         {subtitle && <p className="subtitle">{subtitle}</p>}
       </div>
       <div className="topbar-actions">
-        {syncIntervalMs !== null && syncStatus !== "lost" && (
+        {syncIntervalMs !== null && (syncStatus === "connecting" || syncStatus === "ok") && (
           <span className="last-sync">{`Live sync · ${syncIntervalMs / 1000}s`}</span>
         )}
       </div>

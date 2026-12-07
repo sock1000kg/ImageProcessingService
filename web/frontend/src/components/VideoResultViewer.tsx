@@ -37,8 +37,7 @@ import {
 } from "../video-tracks";
 import { DetectionList, formatDetectionLabel } from "./DetectionList";
 import { ReviewedCheckbox } from "./ui/ReviewedCheckbox";
-import { useJobReview } from "../hooks/useJobReview";
-import type { ReviewChange } from "../hooks/useReviewMarks";
+import { type ReviewChange, useJobReview } from "../hooks/useReview";
 import { scrollIntoViewGently } from "../utils/scroll";
 import { DEFAULT_FORM_CONFIG, editRedactionDefaults } from "./RedactionConfigForm";
 import {

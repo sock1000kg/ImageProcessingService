@@ -1,7 +1,7 @@
 /**
- * Active batch management hook responsible for fetching, ordered updates, settled-aware polling, and deletion.
+ * Active batch management hook (`useBatch`) and batch report loader (`useBatchReport`).
  *
- * What it polls: Calls `getBatch(batchId)` to fetch updated batch jobs, progress, and stage details.
+ * What `useBatch` polls: Calls `getBatch(batchId)` to fetch updated batch jobs, progress, and stage details.
  * Polling cadence: Fetches immediately on `batchId` change, then polls every 3 seconds via `usePolling` while
  * `syncing` is true (i.e. until the batch settles).
  * When it stops: Polling stops once `isBatchSettled(batch)` is true, when the batch returns 404 or is deleted,
@@ -12,9 +12,9 @@
  * overlay without alerts, while 404s show "Batch not found". Deletion failures are forwarded to `onMessage`.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, deleteBatch, getBatch } from "../api";
+import { ApiError, deleteBatch, getBatch, getBatchReport } from "../api";
 import { BATCH_SYNC_MS } from "../sync";
-import { Batch, MessageHandler } from "../types";
+import { Batch, BatchReport, MessageHandler } from "../types";
 import { usePolling } from "./usePolling";
 
 /**
@@ -140,4 +140,28 @@ export function useBatch(batchId: string | undefined, onMessage?: MessageHandler
     refreshBatch,
     removeBatch,
   };
+}
+
+/**
+ * Loads the report for `batch` whenever the batch ID or any job's status changes.
+ */
+export function useBatchReport(batch: Batch): BatchReport | null {
+  const [report, setReport] = useState<BatchReport | null>(null);
+  const jobsStatusKey = batch.jobs.map((job) => `${job.id}:${job.status}`).join(",");
+
+  useEffect(() => {
+    let active = true;
+    void getBatchReport(batch.id)
+      .then((response) => {
+        if (active) setReport(response.report);
+      })
+      .catch(() => {
+        if (active) setReport(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [batch.id, jobsStatusKey]);
+
+  return report;
 }

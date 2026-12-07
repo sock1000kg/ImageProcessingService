@@ -1,13 +1,13 @@
 /**
  * Comprehensive batch workspace view displaying header, image navigator, viewer, and report.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ApiError, getBatchReport, getBatchZipUrl, retryJob, startBatch } from "../api";
-import { Batch, BatchReport as Report, Job, MessageHandler } from "../types";
+import { ApiError, getBatchZipUrl, retryJob, startBatch } from "../api";
+import { Batch, Job, MessageHandler } from "../types";
 import { formatJobErrorMessage, isVideoFilename } from "../utils/format";
-import { applyReviewMarks } from "../utils/review";
-import { useReviewMarks } from "../hooks/useReviewMarks";
+import { useBatchReport } from "../hooks/useBatch";
+import { useReview } from "../hooks/useReview";
 import { BatchHeader } from "./BatchHeader";
 import { BatchImageList } from "./BatchImageList";
 import { BatchReport } from "./BatchReport";
@@ -25,16 +25,16 @@ export interface BatchDetailsProps {
 }
 
 /**
- * Coordinates batch sub-views including report fetching, retry dispatching, and deletion confirmation.
+ * Coordinates batch sub-views including retry dispatching and deletion confirmation.
  */
-export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDetailsProps) {
+export function BatchDetails({ batch: loadedBatch, onRefresh, onDelete, onMessage }: BatchDetailsProps) {
   const navigate = useNavigate();
   const detailsLayoutRef = useRef<HTMLDivElement>(null);
-  const handleReviewError = useCallback((message: string) => onMessage(message, { variant: "error" }), [onMessage]);
-  const { jobs: markedJobs, review } = useReviewMarks(batch.jobs, handleReviewError);
-  const markedBatch = useMemo(() => ({ ...batch, jobs: markedJobs }), [batch, markedJobs]);
-  const [selectedId, setSelectedId] = useState(markedBatch.jobs[0]?.id ?? null);
-  const [report, setReport] = useState<Report | null>(null);
+  const loadedReport = useBatchReport(loadedBatch);
+  const { batch, report, review } = useReview(loadedBatch, loadedReport, (message) =>
+    onMessage(message, { variant: "error" }),
+  );
+  const [selectedId, setSelectedId] = useState(batch.jobs[0]?.id ?? null);
   const [confirm, setConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [missingFacesConfirm, setMissingFacesConfirm] = useState<{
@@ -49,45 +49,24 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
     scrollIntoViewGently(detailsLayoutRef.current);
   };
 
-  const isDraft = markedBatch.status === "DRAFT" || !markedBatch.startedAt;
+  const isDraft = batch.status === "DRAFT" || !batch.startedAt;
 
   const selected = useMemo(
-    () => markedBatch.jobs.find((job) => job.id === selectedId) ?? markedBatch.jobs[0],
-    [markedBatch.jobs, selectedId],
+    () => batch.jobs.find((job) => job.id === selectedId) ?? batch.jobs[0],
+    [batch.jobs, selectedId],
   );
 
   // True while an edit of the selected job is still rendering, so a second edit cannot be started.
   const editRunning = useMemo(
     () =>
       selected
-        ? markedBatch.jobs.some(
+        ? batch.jobs.some(
             (job) =>
               job.replacesJobId === selected.id &&
               (job.status === "PENDING" || job.status === "QUEUED" || job.status === "PROCESSING"),
           )
         : false,
-    [markedBatch.jobs, selected],
-  );
-
-  const jobsStatusKey = markedBatch.jobs.map((job) => `${job.id}:${job.status}`).join(",");
-
-  useEffect(() => {
-    let active = true;
-    void getBatchReport(markedBatch.id)
-      .then((response) => {
-        if (active) setReport(response.report);
-      })
-      .catch(() => {
-        if (active) setReport(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [markedBatch.id, jobsStatusKey]);
-
-  const effectiveReport = useMemo(
-    () => (report ? applyReviewMarks(report, markedBatch.jobs) : null),
-    [report, markedBatch.jobs],
+    [batch.jobs, selected],
   );
 
   const retry = async (job: Job, acceptMissingFaces = false) => {
@@ -107,18 +86,18 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
     }
   };
 
-  const selectedReport = effectiveReport?.images.find((item) => item.jobId === selected?.id);
+  const selectedReport = report?.images.find((item) => item.jobId === selected?.id);
   const detections = selectedReport?.detections ?? [];
   const detectionsReady = selectedReport?.status === "COMPLETED";
-  const allowedPlates = Array.isArray(markedBatch.config?.whitelistPlates)
-    ? markedBatch.config.whitelistPlates.filter((plate): plate is string => typeof plate === "string")
+  const allowedPlates = Array.isArray(batch.config?.whitelistPlates)
+    ? batch.config.whitelistPlates.filter((plate): plate is string => typeof plate === "string")
     : [];
-  const hasWhitelist = Boolean(markedBatch.whitelistKeys && markedBatch.whitelistKeys.length > 0);
-  const completedJobs = useMemo(() => markedBatch.jobs.filter((job) => job.status === "COMPLETED"), [markedBatch.jobs]);
+  const hasWhitelist = Boolean(batch.whitelistKeys && batch.whitelistKeys.length > 0);
+  const completedJobs = useMemo(() => batch.jobs.filter((job) => job.status === "COMPLETED"), [batch.jobs]);
 
   const whitelistErrors = useMemo(() => {
     const messages = new Set<string>();
-    for (const job of markedBatch.jobs) {
+    for (const job of batch.jobs) {
       if (job.error?.code === "WHITELIST_REFERENCE_ERROR") {
         const formatted = formatJobErrorMessage(job.error);
         if (formatted) {
@@ -127,15 +106,15 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
       }
     }
     return Array.from(messages);
-  }, [markedBatch.jobs]);
+  }, [batch.jobs]);
 
   const handleDownloadReport = () => {
-    if (!effectiveReport) return;
-    const blob = new Blob([JSON.stringify(effectiveReport, null, 2)], { type: "application/json" });
+    if (!report) return;
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${markedBatch.id}-report.json`;
+    link.download = `${batch.id}-report.json`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -146,7 +125,7 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
       return;
     }
     try {
-      const url = await getBatchZipUrl(markedBatch.id);
+      const url = await getBatchZipUrl(batch.id);
       window.location.href = url;
     } catch (error) {
       onMessage(error instanceof Error ? error.message : "Failed to start zip download", { variant: "error" });
@@ -156,7 +135,7 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
   const handleRunDraft = async () => {
     setStarting(true);
     try {
-      await startBatch(markedBatch.id);
+      await startBatch(batch.id);
       await onRefresh();
     } catch (error) {
       onMessage(error instanceof Error ? error.message : "Failed to start batch", { variant: "error" });
@@ -178,7 +157,7 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
 
   return (
     <section className="details-card">
-      <BatchHeader batch={markedBatch} onDelete={() => setConfirm(true)} onBatchUpdated={() => void onRefresh()} />
+      <BatchHeader batch={batch} onDelete={() => setConfirm(true)} onBatchUpdated={() => void onRefresh()} />
 
       {whitelistErrors.length > 0 && (
         <Banner variant="error" role="alert">
@@ -189,7 +168,7 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
               ))}
               <div>Please choose a better reference and rerun the batch.</div>
             </div>
-            <Link to={`/batches/${markedBatch.id}/rerun`} className="secondary-button">
+            <Link to={`/batches/${batch.id}/rerun`} className="secondary-button">
               Rerun batch
             </Link>
           </div>
@@ -199,8 +178,8 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
       <div className="details-layout" ref={detailsLayoutRef}>
         <div>
           <BatchImageList
-            batch={markedBatch}
-            report={effectiveReport?.images ?? []}
+            batch={batch}
+            report={report?.images ?? []}
             selected={selected?.id ?? null}
             onSelect={(job) => setSelectedId(job.id)}
             onJobDeleted={() => void onRefresh()}
@@ -215,7 +194,7 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
                 job={selected}
                 detections={detections}
                 onRetry={(job) => void retry(job)}
-                batchConfig={markedBatch.config}
+                batchConfig={batch.config}
                 editRunning={editRunning}
                 onSelectJob={(id) => setSelectedId(id)}
                 onRefresh={onRefresh}
@@ -231,7 +210,7 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
               reviewReasons={selectedReport?.reviewReasons ?? []}
               hasWhitelist={hasWhitelist}
               onRetry={(job) => void retry(job)}
-              batchConfig={markedBatch.config}
+              batchConfig={batch.config}
               onSelectJob={(id) => setSelectedId(id)}
               onRefresh={onRefresh}
               onReview={review}
@@ -243,7 +222,7 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
 
         <div className="report-card details-report-card">
           <div className="section-kicker">BATCH REPORT</div>
-          <BatchReport report={effectiveReport} allowedPlates={allowedPlates} onSelectImage={handleSelectReportImage} />
+          <BatchReport report={report} allowedPlates={allowedPlates} onSelectImage={handleSelectReportImage} />
           <div className="report-downloads">
             <button
               type="button"
@@ -253,19 +232,14 @@ export function BatchDetails({ batch, onRefresh, onDelete, onMessage }: BatchDet
             >
               Download zip ({completedJobs.length})
             </button>
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={handleDownloadReport}
-              disabled={!effectiveReport}
-            >
+            <button type="button" className="secondary-button" onClick={handleDownloadReport} disabled={!report}>
               Download JSON report
             </button>
             <button
               type="button"
               className="secondary-button"
-              disabled={isDraft ? markedBatch.jobs.length === 0 || starting : false}
-              onClick={isDraft ? () => void handleRunDraft() : () => navigate(`/batches/${markedBatch.id}/rerun`)}
+              disabled={isDraft ? batch.jobs.length === 0 || starting : false}
+              onClick={isDraft ? () => void handleRunDraft() : () => navigate(`/batches/${batch.id}/rerun`)}
             >
               {isDraft ? "Run" : "Rerun"}
             </button>

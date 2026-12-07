@@ -17,8 +17,7 @@ import { EditableBox } from "./ui/EditableBox";
 import { boxToPercent, ImageStage, stageCoordsToPixelBox } from "./ui/ImageStage";
 import { StatusBadge } from "./ui/StatusBadge";
 import { ReviewedCheckbox } from "./ui/ReviewedCheckbox";
-import { useJobReview } from "../hooks/useJobReview";
-import type { ReviewChange } from "../hooks/useReviewMarks";
+import { type ReviewChange, useJobReview } from "../hooks/useReview";
 import { DEFAULT_FORM_CONFIG, editRedactionDefaults } from "./RedactionConfigForm";
 import {
   REDACTION_STRENGTH_RANGES,

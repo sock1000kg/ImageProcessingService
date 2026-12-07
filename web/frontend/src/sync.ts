@@ -10,7 +10,7 @@ import { ApiError } from "./api";
 export const BATCH_SYNC_MS = 3000;
 export const STATS_SYNC_MS = 5000;
 
-export type SyncStatus = "idle" | "ok" | "lost";
+export type SyncStatus = "idle" | "connecting" | "ok" | "lost";
 
 let currentStatus: SyncStatus = "idle";
 const listeners = new Set<() => void>();
@@ -55,6 +55,18 @@ export function reportSync(error?: unknown): void {
 
   if (currentStatus !== nextStatus) {
     currentStatus = nextStatus;
+    notify();
+  }
+}
+
+/**
+ * Marks synchronization as connecting when a polling loop starts.
+ *
+ * Why: Shows the live sync indicator immediately before the first poll completes.
+ */
+export function startSync(): void {
+  if (currentStatus !== "connecting") {
+    currentStatus = "connecting";
     notify();
   }
 }

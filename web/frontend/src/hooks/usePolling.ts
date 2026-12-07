@@ -2,7 +2,7 @@
  * Polling lifecycle hook managing periodic ticks, cleanup, and sync status telemetry.
  */
 import { useEffect, useRef } from "react";
-import { reportSync, resetSync } from "../sync";
+import { reportSync, resetSync, startSync } from "../sync";
 
 /**
  * Periodically invokes an asynchronous polling function and reports connection outcomes.
@@ -25,8 +25,12 @@ export function usePolling(poll: (() => Promise<unknown> | unknown) | null | und
     }
 
     let active = true;
+    let pending = false;
+    startSync();
 
     const tick = async () => {
+      if (pending) return;
+      pending = true;
       try {
         await pollRef.current?.();
         if (active) {
@@ -36,6 +40,8 @@ export function usePolling(poll: (() => Promise<unknown> | unknown) | null | und
         if (active) {
           reportSync(err);
         }
+      } finally {
+        pending = false;
       }
     };
 

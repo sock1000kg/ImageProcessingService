@@ -18,6 +18,7 @@ import { boxToPercent, ImageStage, stageCoordsToPixelBox } from "./ui/ImageStage
 import { StatusBadge } from "./ui/StatusBadge";
 import { ReviewedCheckbox } from "./ui/ReviewedCheckbox";
 import { useJobReview } from "../hooks/useJobReview";
+import type { ReviewChange } from "../hooks/useReviewMarks";
 import { DEFAULT_FORM_CONFIG, editRedactionDefaults } from "./RedactionConfigForm";
 import {
   REDACTION_STRENGTH_RANGES,
@@ -35,6 +36,8 @@ export interface ImageResultViewerProps {
   batchConfig?: Record<string, unknown> | null;
   onSelectJob?: (id: string) => void;
   onRefresh?: () => Promise<void>;
+  onReview?: (jobId: string, change: ReviewChange) => void;
+  detectionsReady?: boolean;
   onError?: (message: string) => void;
   /**
    * Ref hook allowing unit tests to simulate calling the component's add-box path.
@@ -90,10 +93,12 @@ export function ImageResultViewer({
   batchConfig,
   onSelectJob,
   onRefresh,
+  onReview,
+  detectionsReady = true,
   onError,
   addBoxHandlerRef,
 }: ImageResultViewerProps) {
-  const review = useJobReview(job, onRefresh, onError);
+  const review = useJobReview(job, onReview);
   // Why 0: the original stays hidden until the user drags, so opening an image never reveals faces.
   const [split, setSplit] = useState(0);
   const [showBoxes, setShowBoxes] = useState(false);
@@ -141,6 +146,7 @@ export function ImageResultViewer({
   }, [detections, batchConfig]);
 
   const handleStartEdit = () => {
+    if (!detectionsReady) return;
     setRedactIndices(new Set(initialValues.initialIndices));
     setAddedBoxes([]);
     setSelectedAddedIndex(null);
@@ -446,7 +452,7 @@ export function ImageResultViewer({
             <ReviewedCheckbox checked={review.reviewed} onChange={review.setReviewed} />
           )}
           {job.status === "COMPLETED" && !isEditing && (
-            <button type="button" className="primary-button" onClick={handleStartEdit}>
+            <button type="button" className="primary-button" onClick={handleStartEdit} disabled={!detectionsReady}>
               Edit redaction
             </button>
           )}

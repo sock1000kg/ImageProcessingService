@@ -38,6 +38,7 @@ import {
 import { DetectionList, formatDetectionLabel } from "./DetectionList";
 import { ReviewedCheckbox } from "./ui/ReviewedCheckbox";
 import { useJobReview } from "../hooks/useJobReview";
+import type { ReviewChange } from "../hooks/useReviewMarks";
 import { scrollIntoViewGently } from "../utils/scroll";
 import { DEFAULT_FORM_CONFIG, editRedactionDefaults } from "./RedactionConfigForm";
 import {
@@ -65,6 +66,10 @@ export interface VideoResultViewerProps {
   onSelectJob?: (id: string) => void;
   /** Callback invoked after an edited video is submitted to refresh the batch state. */
   onRefresh?: () => Promise<void>;
+  /** Callback invoked when the user toggles a review mark or track flag. */
+  onReview?: (jobId: string, change: ReviewChange) => void;
+  /** False while the report's detections are still loading, preventing editing with empty detections. */
+  detectionsReady?: boolean;
   /**
    * True while an edit of this job is still rendering.
    * Why: a second edit would be refused by the backend, so the button waits for the first to finish.
@@ -92,6 +97,8 @@ export function VideoResultViewer({
   batchConfig,
   onSelectJob,
   onRefresh,
+  onReview,
+  detectionsReady = true,
   editRunning = false,
   onError,
 }: VideoResultViewerProps) {
@@ -123,7 +130,7 @@ export function VideoResultViewer({
   const [listView, setListView] = useState<"frame" | "review">("frame");
   // The N key's handler, set every render, so the key listener calls the current one (see nextFlagged).
   const nextFlaggedRef = useRef<() => void>(() => undefined);
-  const review = useJobReview(job, onRefresh, onError);
+  const review = useJobReview(job, onReview);
   // The whole viewer, scrolled back on screen when a track jump is clicked further down the page.
   const viewerRef = useRef<HTMLDivElement | null>(null);
   // Drives the Edit-mode player bar's Play/Pause button.
@@ -445,7 +452,7 @@ export function VideoResultViewer({
   };
 
   const handleStartEdit = async () => {
-    if (!canEdit || isLoadingTracks) return;
+    if (!canEdit || !detectionsReady || isLoadingTracks || editRunning) return;
     setIsLoadingTracks(true);
     try {
       const file = await loadTrackFile();
@@ -1019,7 +1026,7 @@ export function VideoResultViewer({
               type="button"
               className="primary-button"
               onClick={() => void handleStartEdit()}
-              disabled={isLoadingTracks || editRunning}
+              disabled={isLoadingTracks || editRunning || !detectionsReady}
             >
               {editRunning ? "Rendering your last edit…" : isLoadingTracks ? "Loading tracks…" : "Edit redaction"}
             </button>

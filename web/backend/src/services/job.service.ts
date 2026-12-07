@@ -38,6 +38,7 @@ import {
   EditVideoJobInput,
   JobResponseDTO,
   parseBatchConfigJson,
+  toJobListResponse,
   toJobResponse,
 } from "../dto";
 import { BatchConfig, RedactionStyle } from "../types";
@@ -547,5 +548,5 @@ export async function setJobReview(
   }
   const reviewedTrackIds =
     review.reviewedTrackIds === undefined ? undefined : [...new Set(review.reviewedTrackIds)].sort((a, b) => a - b);
-  return toJobResponse(await updateJobReview(id, { reviewed: review.reviewed, reviewedTrackIds }));
+  return toJobListResponse(await updateJobReview(id, { reviewed: review.reviewed, reviewedTrackIds }));
 }

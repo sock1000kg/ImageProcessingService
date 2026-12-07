@@ -140,6 +140,16 @@ export function toJobResponse(job: PrismaJob | null): JobResponseDTO | null {
   };
 }
 
+/**
+ * Serializes a job for batch and review responses, omitting heavy `tracks` and `detections` arrays from `resultSummary`.
+ */
+export function toJobListResponse(job: PrismaJob): JobResponseDTO {
+  const dto = toJobResponse(job);
+  if (!dto.resultSummary) return dto;
+  const { tracks: _tracks, detections: _detections, ...rest } = dto.resultSummary;
+  return { ...dto, resultSummary: rest };
+}
+
 export function toBatchResponse(batch: PrismaBatch, jobs: PrismaJob[]): BatchResponseDTO {
   const configParsed = parseBatchConfig(batch.config);
   return {
@@ -162,6 +172,6 @@ export function toBatchResponse(batch: PrismaBatch, jobs: PrismaJob[]): BatchRes
         : String(batch.startedAt)
       : null,
     createdAt: batch.createdAt instanceof Date ? batch.createdAt.toISOString() : String(batch.createdAt),
-    jobs: jobs.map((j) => toJobResponse(j)!),
+    jobs: jobs.map((j) => toJobListResponse(j)),
   };
 }

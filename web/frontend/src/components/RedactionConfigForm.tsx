@@ -190,7 +190,11 @@ export interface RedactionConfigFormProps {
 /**
  * Renders redaction parameters including style, blur strength, format, and sensitivity thresholds.
  */
-export function RedactionConfigForm({ config, setConfig, media = { hasImages: false, hasVideos: false } }: RedactionConfigFormProps) {
+export function RedactionConfigForm({
+  config,
+  setConfig,
+  media = { hasImages: false, hasVideos: false },
+}: RedactionConfigFormProps) {
   // Why images are the default: with no files chosen yet, the image formats are what a user is most likely to set.
   const showImageFormat = media.hasImages || !media.hasVideos;
   const update = (key: keyof FormConfig, value: string | number | string[]) =>

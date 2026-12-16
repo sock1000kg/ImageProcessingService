@@ -178,7 +178,9 @@ function WhitelistPersonSection({
         <div className="review-report-list scroll-list">
           {person.images.map((image) => {
             const isVideo = isVideoFilename(image.originalFilename);
-            const matches = isVideo ? getVideoWhitelistMatches(reportImagesById.get(image.jobId), person.whitelistRef) : [];
+            const matches = isVideo
+              ? getVideoWhitelistMatches(reportImagesById.get(image.jobId), person.whitelistRef)
+              : [];
 
             if (!isVideo || matches.length === 0) {
               return (
@@ -197,10 +199,13 @@ function WhitelistPersonSection({
                   detail={`${matches.length} match(es)`}
                   onSelect={onSelectImage ? () => onSelectImage(image.jobId) : undefined}
                 />
-                <div className="whitelist-video-matches" role="group" aria-label={`Matches in ${image.originalFilename}`}>
+                <div
+                  className="whitelist-video-matches"
+                  role="group"
+                  aria-label={`Matches in ${image.originalFilename}`}
+                >
                   {matches.map((track, idx) => {
-                    const sim =
-                      typeof track.similarity === "number" ? ` · ${Math.round(track.similarity * 100)}%` : "";
+                    const sim = typeof track.similarity === "number" ? ` · ${Math.round(track.similarity * 100)}%` : "";
                     return (
                       <button
                         key={track.trackId}

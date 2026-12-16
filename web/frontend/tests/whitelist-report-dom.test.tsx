@@ -301,13 +301,7 @@ describe("BatchReport Whitelist People Component (Task 58)", () => {
       ],
     };
 
-    render(
-      <BatchReport
-        report={mixedReport}
-        onSelectImage={onSelectImage}
-        onSelectVideoMatch={onSelectVideoMatch}
-      />,
-    );
+    render(<BatchReport report={mixedReport} onSelectImage={onSelectImage} onSelectVideoMatch={onSelectVideoMatch} />);
 
     const whitelistSection = screen.getByRole("region", { name: /allow list/i });
     expect(within(whitelistSection).getByText("1 video(s), 2 detection(s)")).toBeTruthy();

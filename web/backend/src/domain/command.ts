@@ -2,8 +2,14 @@
  * Worker dispatch command schema and serializer for image redaction tasks.
  */
 import { BatchConfig, DetectionMode, OutputFormat, OutputQuality, RedactionStyle, RedactionTarget } from "../types";
+import { isVideoFilename } from "../media-types";
 
+/**
+ * Extension of a job's result file. Why videos short-circuit here: the output format setting only applies to images,
+ * and keeping the rule in one place stops a caller from forgetting it (a rerun once wrote a video to `result.jpg`).
+ */
 export function resolveOutputExtension(format: OutputFormat, inputFilenameOrExt: string): string {
+  if (isVideoFilename(inputFilenameOrExt)) return "mp4";
   if (format === "original") {
     let ext = inputFilenameOrExt;
     if (ext.includes(".")) {

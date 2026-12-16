@@ -168,7 +168,7 @@ export async function retryFailedJob(
   const batchConfig = parseBatchConfigJson(batch.config);
   // A video goes back to the video pool, as when the batch started (startBatch); the image worker cannot read it.
   const isVideo = isVideoFilename(failedJob.originalFilename);
-  const outputExt = isVideo ? "mp4" : resolveOutputExtension(batchConfig.format, failedJob.originalFilename);
+  const outputExt = resolveOutputExtension(batchConfig.format, failedJob.originalFilename);
   const retryJobId = randomUUID();
   const retryJob = {
     id: retryJobId,

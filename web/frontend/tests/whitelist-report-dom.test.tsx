@@ -212,4 +212,110 @@ describe("BatchReport Whitelist People Component (Task 58)", () => {
       }),
     ).toBeNull();
   });
+
+  it("distinguishes videos vs images in summary counts and renders clickable video match chips", () => {
+    const onSelectImage = vi.fn();
+    const onSelectVideoMatch = vi.fn();
+    const videoMatch1 = {
+      label: "face",
+      confidence: 0.92,
+      box: [10, 20, 80, 90],
+      redacted: false,
+      whitelisted: true,
+      whitelistRef: 0,
+      similarity: 0.62,
+      lowConfidence: false,
+      needsReview: false,
+      similarityNearThreshold: false,
+      reviewReasons: [],
+      trackId: 11,
+      startMs: 4200,
+      endMs: 9100,
+      bestFrameMs: 5000,
+    };
+    const videoMatch2 = {
+      ...videoMatch1,
+      trackId: 24,
+      startMs: 15000,
+      endMs: 18500,
+      bestFrameMs: 16200,
+      similarity: 0.58,
+    };
+
+    const mixedReport: Report = {
+      ...sampleReport,
+      images: [
+        {
+          jobId: "job-vid-1",
+          originalFilename: "france24.mp4",
+          status: "COMPLETED",
+          counts: null,
+          detections: [videoMatch2, videoMatch1],
+          needsReview: false,
+          reviewReasons: [],
+          lowestRedactedConfidence: null,
+          largestReviewFaceWidth: null,
+          reviewDetections: [],
+          model: null,
+          processingTimeMs: null,
+          similarityThreshold: 0.45,
+          error: null,
+        },
+        {
+          jobId: "job-img-1",
+          originalFilename: "photo.jpg",
+          status: "COMPLETED",
+          counts: null,
+          detections: [],
+          needsReview: false,
+          reviewReasons: [],
+          lowestRedactedConfidence: null,
+          largestReviewFaceWidth: null,
+          reviewDetections: [],
+          model: null,
+          processingTimeMs: null,
+          similarityThreshold: 0.45,
+          error: null,
+        },
+      ],
+      whitelistPeople: [
+        {
+          whitelistRef: 0,
+          whitelistKey: "uploads/b/whitelist/0.jpg",
+          name: "Video Only Person",
+          images: [{ jobId: "job-vid-1", originalFilename: "france24.mp4" }],
+          imageCount: 1,
+          detectionCount: 2,
+        },
+        {
+          whitelistRef: 1,
+          whitelistKey: "uploads/b/whitelist/1.jpg",
+          name: "Mixed Media Person",
+          images: [
+            { jobId: "job-img-1", originalFilename: "photo.jpg" },
+            { jobId: "job-vid-1", originalFilename: "france24.mp4" },
+          ],
+          imageCount: 2,
+          detectionCount: 3,
+        },
+      ],
+    };
+
+    render(<BatchReport report={mixedReport} onSelectImage={onSelectImage} onSelectVideoMatch={onSelectVideoMatch} />);
+
+    const whitelistSection = screen.getByRole("region", { name: /allow list/i });
+    expect(within(whitelistSection).getByText("1 video(s), 2 detection(s)")).toBeTruthy();
+    expect(within(whitelistSection).getByText("1 image(s), 1 video(s), 3 detection(s)")).toBeTruthy();
+
+    // Expand video-only person and verify both matches are listed in time order
+    fireEvent.click(within(whitelistSection).getByRole("button", { name: /Video Only Person/i }));
+    const match1Btn = within(whitelistSection).getByRole("button", { name: /#1 · 0:04\.2–0:09\.1 · 62%/i });
+    const match2Btn = within(whitelistSection).getByRole("button", { name: /#2 · 0:15\.0–0:18\.5 · 58%/i });
+    expect(match1Btn).toBeTruthy();
+    expect(match2Btn).toBeTruthy();
+
+    fireEvent.click(match2Btn);
+    expect(onSelectVideoMatch).toHaveBeenCalledWith("job-vid-1", 24);
+    expect(onSelectImage).not.toHaveBeenCalled();
+  });
 });

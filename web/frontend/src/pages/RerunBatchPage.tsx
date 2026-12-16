@@ -6,6 +6,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { getBatch, rerunBatch, startBatch, uploadBatch, UploadProgress } from "../api";
 import { BatchCreateForm } from "../components/BatchCreateForm";
 import { batchConfigToFormConfig, FormConfig } from "../components/RedactionConfigForm";
+import { mediaKinds } from "../utils/format";
 import { Banner } from "../components/ui/Banner";
 import { Batch, MessageHandler } from "../types";
 
@@ -142,6 +143,7 @@ export function RerunBatchPage({ onMessage }: RerunBatchPageProps = {}) {
 
   const initialConfig = batchConfigToFormConfig(sourceBatch.config);
   const initialName = `${sourceBatch.name} (re-run)`.slice(0, 100);
+  const media = mediaKinds(sourceBatch.jobs.map((job) => job.originalFilename));
 
   return (
     <section className="page-section">
@@ -152,6 +154,7 @@ export function RerunBatchPage({ onMessage }: RerunBatchPageProps = {}) {
           batchId: sourceBatch.id,
           batchName: sourceBatch.name,
           imageCount: sourceBatch.jobs.length,
+          media,
           initialConfig,
           initialName,
         }}

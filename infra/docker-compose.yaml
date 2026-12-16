@@ -121,6 +121,9 @@ services:
       COOKIE_SECURE: "false"  # plain http on localhost
       # the sign-up page asks for this key; without one registration is disabled (set REGISTER_KEY in infra/.env)
       REGISTER_KEY: ${REGISTER_KEY:-local}
+      # Accepted video length in seconds.
+      VIDEO_MIN_DURATION_SECONDS: "15"
+      VIDEO_MAX_DURATION_SECONDS: "100"
     ports:
       - "3000:3000"
     restart: unless-stopped

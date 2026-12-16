@@ -2242,6 +2242,22 @@ input[type="range"].comparison-range::-moz-range-thumb {
 .whitelist-person .review-report-list {
   margin-top: 0;
 }
+.whitelist-video-group {
+  display: grid;
+  gap: 6px;
+}
+.whitelist-video-matches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 8px;
+}
+.whitelist-match-chip {
+  padding: 4px 8px;
+  font-size: var(--text-xs);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+}
 /* Stacked: the "Preview" label, then the sample photo across the full panel width. */
 .create-preview-panel {
   display: grid;

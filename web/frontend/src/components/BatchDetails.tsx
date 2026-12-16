@@ -43,9 +43,23 @@ export function BatchDetails({ batch: loadedBatch, onRefresh, onDelete, onMessag
     total: number;
   } | null>(null);
   const [starting, setStarting] = useState(false);
+  const jumpSeqRef = useRef(0);
+  const [pendingTrackJump, setPendingTrackJump] = useState<{
+    jobId: string;
+    trackId: number;
+    seq: number;
+  } | null>(null);
 
   const handleSelectReportImage = (jobId: string) => {
     setSelectedId(jobId);
+    setPendingTrackJump(null);
+    scrollIntoViewGently(detailsLayoutRef.current);
+  };
+
+  const handleSelectVideoMatch = (jobId: string, trackId: number) => {
+    setSelectedId(jobId);
+    jumpSeqRef.current += 1;
+    setPendingTrackJump({ jobId, trackId, seq: jumpSeqRef.current });
     scrollIntoViewGently(detailsLayoutRef.current);
   };
 
@@ -181,7 +195,10 @@ export function BatchDetails({ batch: loadedBatch, onRefresh, onDelete, onMessag
             batch={batch}
             report={report?.images ?? []}
             selected={selected?.id ?? null}
-            onSelect={(job) => setSelectedId(job.id)}
+            onSelect={(job) => {
+              setSelectedId(job.id);
+              setPendingTrackJump(null);
+            }}
             onJobDeleted={() => void onRefresh()}
             onError={(message) => onMessage(message, { variant: "error" })}
           />
@@ -200,6 +217,7 @@ export function BatchDetails({ batch: loadedBatch, onRefresh, onDelete, onMessag
                 onRefresh={onRefresh}
                 onReview={review}
                 detectionsReady={detectionsReady}
+                jumpRequest={pendingTrackJump && pendingTrackJump.jobId === selected.id ? pendingTrackJump : null}
                 onError={(message) => onMessage(message, { variant: "error" })}
               />
             )
@@ -222,7 +240,12 @@ export function BatchDetails({ batch: loadedBatch, onRefresh, onDelete, onMessag
 
         <div className="report-card details-report-card">
           <div className="section-kicker">BATCH REPORT</div>
-          <BatchReport report={report} allowedPlates={allowedPlates} onSelectImage={handleSelectReportImage} />
+          <BatchReport
+            report={report}
+            allowedPlates={allowedPlates}
+            onSelectImage={handleSelectReportImage}
+            onSelectVideoMatch={handleSelectVideoMatch}
+          />
           <div className="report-downloads">
             <button
               type="button"

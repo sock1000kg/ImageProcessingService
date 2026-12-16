@@ -50,8 +50,26 @@ export function isVideoFilename(filename: string): boolean {
   return filename.toLowerCase().endsWith(".mp4");
 }
 
+/** Which kinds of media a list of file names contains, so the UI can show only the settings that apply. */
+export type MediaKinds = { hasImages: boolean; hasVideos: boolean };
+
+export function mediaKinds(filenames: string[]): MediaKinds {
+  const hasVideos = filenames.some(isVideoFilename);
+  return { hasImages: filenames.some((name) => !isVideoFilename(name)), hasVideos };
+}
+
 /** Milliseconds as m:ss.t (tenths), because flagged stretches are often under a second long. */
 export function formatClock(ms: number): string {
   const tenths = Math.floor(ms / 100);
   return `${Math.floor(tenths / 600)}:${String(Math.floor((tenths % 600) / 10)).padStart(2, "0")}.${tenths % 10}`;
+}
+
+/** Formats a video time span, collapsing single-frame or zero-length ranges to one timestamp. */
+export function formatClockRange(startMs?: number, endMs?: number, fallbackMs?: number): string | null {
+  if (typeof startMs === "number" && typeof endMs === "number") {
+    return endMs > startMs ? `${formatClock(startMs)}–${formatClock(endMs)}` : formatClock(startMs);
+  }
+  if (typeof fallbackMs === "number") return formatClock(fallbackMs);
+  if (typeof startMs === "number") return formatClock(startMs);
+  return null;
 }

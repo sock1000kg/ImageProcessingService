@@ -74,6 +74,8 @@ export interface VideoResultViewerProps {
    * Why: a second edit would be refused by the backend, so the button waits for the first to finish.
    */
   editRunning?: boolean;
+  /** Optional one-shot jump request (e.g. clicking a whitelist match in BatchReport). */
+  jumpRequest?: { trackId: number; seq: number } | null;
   /** Callback invoked when loading track boxes or submitting an edit fails. */
   onError?: (message: string) => void;
 }
@@ -99,9 +101,12 @@ export function VideoResultViewer({
   onReview,
   detectionsReady = true,
   editRunning = false,
+  jumpRequest = null,
   onError,
 }: VideoResultViewerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const jumpSeqRef = useRef(0);
+  const lastHandledJumpSeqRef = useRef<number | null>(null);
   /**
    * Keeps `videoRef` and stops the download of a <video> that leaves the page. Why: a removed <video> keeps its
    * connection to storage open until it is garbage-collected (browsers allow only 6 per host), and an open read keeps
@@ -211,6 +216,7 @@ export function VideoResultViewer({
     setShowOriginal(false);
     // A position saved for the previous video must not move the next one.
     resumeAt.current = null;
+    jumpSeqRef.current += 1;
   }, [job.id, resetCustomTracks]);
 
   const initialDefaults = useMemo(() => editRedactionDefaults(batchConfig), [batchConfig]);
@@ -622,6 +628,13 @@ export function VideoResultViewer({
         .sort((a, b) => (a.startMs ?? 0) - (b.startMs ?? 0)),
     [detections],
   );
+  const seekPaused = (video: HTMLVideoElement, targetSeconds: number) => {
+    if (video.readyState < 1 || (videoSrc && video.currentSrc !== videoSrc)) {
+      resumeAt.current = { time: targetSeconds, playing: false };
+    }
+    video.currentTime = targetSeconds;
+  };
+
   /**
    * Brings the video on screen, selects the track's row in the Edit list, and pauses on the frame nearest `ms` where the
    * model saw the track, with its box outlined (see trackDetectionNearFrame: a gap lands on its last sighting).
@@ -629,10 +642,12 @@ export function VideoResultViewer({
   const jumpToTrack = async (track: Detection, ms: number) => {
     const video = videoRef.current;
     if (!video) return;
+    const seq = ++jumpSeqRef.current;
     video.pause?.();
     setFocused(null);
     scrollIntoViewGently(viewerRef.current, "nearest");
-    const index = detections.indexOf(track);
+    const index =
+      typeof track.trackId === "number" ? (trackIndexById.get(track.trackId) ?? -1) : detections.indexOf(track);
     if (index >= 0) setSelectedTrackIndex(index);
     let file: TrackBoxesFile | null = null;
     if (typeof track.trackId === "number" && canEdit) {
@@ -642,15 +657,27 @@ export function VideoResultViewer({
         // No boxes: the jump still happens, just without a box drawn.
       }
     }
+    if (seq !== jumpSeqRef.current || videoRef.current !== video) return;
     if (!file || !(file.fps > 0) || typeof track.trackId !== "number") {
-      video.currentTime = ms / 1000;
+      seekPaused(video, ms / 1000);
       return;
     }
     const hit = trackDetectionNearFrame(file, track.trackId, frameAtTime(ms / 1000, file.fps));
     const frame = hit?.frame ?? frameAtTime(ms / 1000, file.fps);
-    video.currentTime = (frame + SEEK_INTO_FRAME) / file.fps;
+    seekPaused(video, (frame + SEEK_INTO_FRAME) / file.fps);
     if (hit) setFocused({ box: hit.box, frame });
   };
+
+  useEffect(() => {
+    if (!jumpRequest || jumpRequest.seq === lastHandledJumpSeqRef.current) return;
+    if (!completed || !videoSrc || !videoRef.current) return;
+    const index = trackIndexById.get(jumpRequest.trackId);
+    if (index === undefined) return;
+    const track = detections[index];
+    lastHandledJumpSeqRef.current = jumpRequest.seq;
+    void jumpToTrack(track, track.bestFrameMs ?? track.startMs ?? 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpRequest, completed, videoSrc, trackIndexById, detections]);
 
   // Every flagged track, unflagged ones included: the list's Needs review view.
   const reviewIndices = useMemo(

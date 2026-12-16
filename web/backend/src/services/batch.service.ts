@@ -218,7 +218,7 @@ export async function addBatchStoredObject(
   const batchConfig = parseBatchConfig(batch.config);
   const jobId = randomUUID();
   const ext = path.extname(file.originalFilename).toLowerCase() || ".jpg";
-  const outputExt = ext === ".mp4" ? "mp4" : resolveOutputExtension(batchConfig.format, file.originalFilename);
+  const outputExt = resolveOutputExtension(batchConfig.format, file.originalFilename);
   const job = await addJobToBatchWithLock(batchId, {
     id: jobId,
     originalFilename: file.originalFilename,

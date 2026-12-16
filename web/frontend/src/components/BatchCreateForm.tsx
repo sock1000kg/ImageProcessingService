@@ -23,6 +23,7 @@ import {
   getInferredMediaType,
 } from "./file-selection";
 import { Batch } from "../types";
+import { MediaKinds, mediaKinds } from "../utils/format";
 import { UploadProgress } from "../api";
 import { useWarnBeforeUnload } from "../hooks/useWarnBeforeUnload";
 
@@ -44,6 +45,7 @@ export interface BatchCreateFormProps {
     batchId: string;
     batchName: string;
     imageCount: number;
+    media: MediaKinds;
     initialConfig: FormConfig;
     initialName: string;
   };
@@ -103,6 +105,11 @@ export function BatchCreateForm({
     }));
   };
   const [config, setConfig] = useState<FormConfig>(rerunSource?.initialConfig ?? DEFAULT_FORM_CONFIG);
+  const selectedMedia = mediaKinds(files.map((file) => file.name));
+  const media: MediaKinds = {
+    hasImages: selectedMedia.hasImages || Boolean(rerunSource?.media.hasImages),
+    hasVideos: selectedMedia.hasVideos || Boolean(rerunSource?.media.hasVideos),
+  };
 
   const handleProgress = (progress: UploadProgress) => {
     setUploadProgress({
@@ -346,7 +353,7 @@ export function BatchCreateForm({
       <aside className="config-card">
         <div className="section-kicker">REDACTION CONFIG</div>
         <h3>Processing profile</h3>
-        <RedactionConfigForm config={config} setConfig={setConfig} />
+        <RedactionConfigForm config={config} setConfig={setConfig} media={media} />
         {busy && uploadProgress && (
           // Why: browsers don't allow custom text in their "Leave site?" prompt, so the reason goes here.
           <p className="preview-note" role="status">

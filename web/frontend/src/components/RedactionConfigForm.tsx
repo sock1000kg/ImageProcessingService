@@ -2,6 +2,7 @@
  * Redaction configuration form for privacy targets, styles, padding, and advanced thresholds.
  */
 import { Dispatch, SetStateAction } from "react";
+import type { MediaKinds } from "../utils/format";
 import {
   REDACTION_STRENGTH_RANGES,
   RedactionPaddingControl,
@@ -182,12 +183,20 @@ const THRESHOLD_FIELDS = [
 export interface RedactionConfigFormProps {
   config: FormConfig;
   setConfig: Dispatch<SetStateAction<FormConfig>>;
+  /** The media being processed, so only the output formats that apply are shown. Empty means nothing chosen yet. */
+  media?: MediaKinds;
 }
 
 /**
  * Renders redaction parameters including style, blur strength, format, and sensitivity thresholds.
  */
-export function RedactionConfigForm({ config, setConfig }: RedactionConfigFormProps) {
+export function RedactionConfigForm({
+  config,
+  setConfig,
+  media = { hasImages: false, hasVideos: false },
+}: RedactionConfigFormProps) {
+  // Why images are the default: with no files chosen yet, the image formats are what a user is most likely to set.
+  const showImageFormat = media.hasImages || !media.hasVideos;
   const update = (key: keyof FormConfig, value: string | number | string[]) =>
     setConfig((current) => ({ ...current, [key]: value }));
   const selectMode = (detectionMode: FormConfig["detectionMode"]) =>
@@ -245,18 +254,29 @@ export function RedactionConfigForm({ config, setConfig }: RedactionConfigFormPr
         </select>
       </label>
 
-      <label>
-        Output format
-        <select
-          value={config.format}
-          onChange={(event) => update("format", event.target.value as FormConfig["format"])}
-        >
-          <option value="original">Keep original</option>
-          <option value="jpg">JPEG</option>
-          <option value="png">PNG</option>
-          <option value="webp">WEBP</option>
-        </select>
-      </label>
+      {showImageFormat && (
+        <label>
+          {media.hasVideos ? "Image output format" : "Output format"}
+          <select
+            value={config.format}
+            onChange={(event) => update("format", event.target.value as FormConfig["format"])}
+          >
+            <option value="original">Keep original</option>
+            <option value="jpg">JPEG</option>
+            <option value="png">PNG</option>
+            <option value="webp">WEBP</option>
+          </select>
+        </label>
+      )}
+
+      {media.hasVideos && (
+        <label>
+          Video output format
+          <select value="mp4" disabled>
+            <option value="mp4">MP4</option>
+          </select>
+        </label>
+      )}
 
       <label>
         Detection mode

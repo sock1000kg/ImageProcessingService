@@ -3,9 +3,9 @@
  */
 import React, { useEffect, useState } from "react";
 import { CaretDownIcon } from "@phosphor-icons/react";
-import { BatchReport as Report, ReportWhitelistPerson } from "../types";
+import { BatchReport as Report, Detection, ReportImage, ReportWhitelistPerson } from "../types";
 import { Banner } from "./ui/Banner";
-import { isVideoFilename } from "../utils/format";
+import { formatClockRange, isVideoFilename } from "../utils/format";
 import { StatTile } from "./ui/StatTile";
 import { usePresignedUrl } from "../hooks/usePresignedUrl";
 
@@ -14,6 +14,8 @@ export interface BatchReportProps {
   /** License plates the batch was configured to leave unredacted (from the batch config, not the report). */
   allowedPlates?: string[];
   onSelectImage?: (jobId: string) => void;
+  /** Invoked when the user clicks a specific allow-list track match inside a video row. */
+  onSelectVideoMatch?: (jobId: string, trackId: number) => void;
 }
 
 /**
@@ -87,7 +89,39 @@ function WhitelistPersonThumbnail({ batchId, n, label }: WhitelistPersonThumbnai
 interface WhitelistPersonSectionProps {
   batchId: string;
   person: ReportWhitelistPerson;
+  reportImagesById: Map<string, ReportImage>;
   onSelectImage?: (jobId: string) => void;
+  onSelectVideoMatch?: (jobId: string, trackId: number) => void;
+}
+
+function formatWhitelistSummary(person: ReportWhitelistPerson): string {
+  let imageCount = 0;
+  let videoCount = 0;
+  for (const item of person.images) {
+    if (isVideoFilename(item.originalFilename)) {
+      videoCount += 1;
+    } else {
+      imageCount += 1;
+    }
+  }
+  const mediaParts: string[] = [];
+  if (imageCount > 0) mediaParts.push(`${imageCount} image(s)`);
+  if (videoCount > 0) mediaParts.push(`${videoCount} video(s)`);
+  if (mediaParts.length === 0) {
+    mediaParts.push(`${person.imageCount} image(s)`);
+  }
+  return `${mediaParts.join(", ")}, ${person.detectionCount} detection(s)`;
+}
+
+type VideoWhitelistMatch = Detection & { trackId: number };
+
+function getVideoWhitelistMatches(reportImage: ReportImage | undefined, whitelistRef: number): VideoWhitelistMatch[] {
+  return (reportImage?.detections ?? [])
+    .filter(
+      (d): d is VideoWhitelistMatch =>
+        Boolean(d.whitelisted) && d.whitelistRef === whitelistRef && typeof d.trackId === "number",
+    )
+    .sort((a, b) => (a.startMs ?? a.bestFrameMs ?? 0) - (b.startMs ?? b.bestFrameMs ?? 0));
 }
 
 /**
@@ -98,7 +132,13 @@ interface WhitelistPersonSectionProps {
  * Why plain div when 0 images: If there are no images to show, providing an expand/collapse toggle
  * is misleading and creates unnecessary interactive noise.
  */
-function WhitelistPersonSection({ batchId, person, onSelectImage }: WhitelistPersonSectionProps) {
+function WhitelistPersonSection({
+  batchId,
+  person,
+  reportImagesById,
+  onSelectImage,
+  onSelectVideoMatch,
+}: WhitelistPersonSectionProps) {
   const [open, setOpen] = useState(false);
   const n = person.whitelistRef + 1;
   const label = person.name && person.name.trim().length > 0 ? person.name : `Allow list #${n}`;
@@ -109,9 +149,7 @@ function WhitelistPersonSection({ batchId, person, onSelectImage }: WhitelistPer
       <WhitelistPersonThumbnail batchId={batchId} n={n} label={label} />
       <div className="file-row-info">
         <strong>{label}</strong>
-        <span>
-          {person.imageCount} image(s), {person.detectionCount} detection(s)
-        </span>
+        <span>{formatWhitelistSummary(person)}</span>
       </div>
       {hasImages && (
         <span className={`chevron ${open ? "open" : ""}`} aria-hidden="true">
@@ -138,13 +176,56 @@ function WhitelistPersonSection({ batchId, person, onSelectImage }: WhitelistPer
 
       {open && hasImages && (
         <div className="review-report-list scroll-list">
-          {person.images.map((image) => (
-            <ReportImageItem
-              key={image.jobId}
-              title={image.originalFilename}
-              onSelect={onSelectImage ? () => onSelectImage(image.jobId) : undefined}
-            />
-          ))}
+          {person.images.map((image) => {
+            const isVideo = isVideoFilename(image.originalFilename);
+            const matches = isVideo
+              ? getVideoWhitelistMatches(reportImagesById.get(image.jobId), person.whitelistRef)
+              : [];
+
+            if (!isVideo || matches.length === 0) {
+              return (
+                <ReportImageItem
+                  key={image.jobId}
+                  title={image.originalFilename}
+                  onSelect={onSelectImage ? () => onSelectImage(image.jobId) : undefined}
+                />
+              );
+            }
+
+            return (
+              <div key={image.jobId} className="whitelist-video-group">
+                <ReportImageItem
+                  title={image.originalFilename}
+                  detail={`${matches.length} match(es)`}
+                  onSelect={onSelectImage ? () => onSelectImage(image.jobId) : undefined}
+                />
+                <div
+                  className="whitelist-video-matches"
+                  role="group"
+                  aria-label={`Matches in ${image.originalFilename}`}
+                >
+                  {matches.map((track, idx) => {
+                    const sim = typeof track.similarity === "number" ? ` · ${Math.round(track.similarity * 100)}%` : "";
+                    return (
+                      <button
+                        key={track.trackId}
+                        type="button"
+                        className="ghost-button whitelist-match-chip"
+                        onClick={() =>
+                          onSelectVideoMatch
+                            ? onSelectVideoMatch(image.jobId, track.trackId)
+                            : onSelectImage?.(image.jobId)
+                        }
+                      >
+                        #{idx + 1} · {formatClockRange(track.startMs, track.endMs, track.bestFrameMs) ?? "View match"}
+                        {sim}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
@@ -154,10 +235,12 @@ function WhitelistPersonSection({ batchId, person, onSelectImage }: WhitelistPer
 /**
  * Formats aggregate detection metrics and lists images requiring manual verification.
  */
-export function BatchReport({ report, allowedPlates = [], onSelectImage }: BatchReportProps) {
+export function BatchReport({ report, allowedPlates = [], onSelectImage, onSelectVideoMatch }: BatchReportProps) {
   if (!report) {
     return <div className="empty-inline">Report is not available yet.</div>;
   }
+
+  const reportImagesById = new Map(report.images.map((img) => [img.jobId, img]));
 
   const items: Array<[string, number]> = [
     ["Faces", report.totals.faces],
@@ -213,7 +296,9 @@ export function BatchReport({ report, allowedPlates = [], onSelectImage }: Batch
                 key={person.whitelistRef}
                 batchId={report.batchId}
                 person={person}
+                reportImagesById={reportImagesById}
                 onSelectImage={onSelectImage}
+                onSelectVideoMatch={onSelectVideoMatch}
               />
             ))}
           </div>

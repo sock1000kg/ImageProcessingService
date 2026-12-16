@@ -586,4 +586,57 @@ describe("Batch Rerun Unit Tests (Task 38)", () => {
     expect(jsonBody.batch.id).toBe("new-batch-id");
     expect(jsonBody.skipped).toBe(0);
   });
+
+  it("keeps result.mp4 for videos while converting images when rerunning with format jpg", async () => {
+    vi.spyOn(jobRepository, "getBatchOwnedByUser").mockResolvedValue(validSourceBatch as any);
+    vi.spyOn(jobRepository, "getJobsByBatchId").mockResolvedValue([
+      {
+        id: "vid-1",
+        batchId: sourceBatchId,
+        status: JobStatus.COMPLETED,
+        originalFilename: "clip.mp4",
+        inputKey: `${sourceBatchId}/vid-1/input.mp4`,
+        outputKey: `${sourceBatchId}/vid-1/result.mp4`,
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+      },
+      {
+        id: "img-1",
+        batchId: sourceBatchId,
+        status: JobStatus.COMPLETED,
+        originalFilename: "photo.png",
+        inputKey: `${sourceBatchId}/img-1/input.png`,
+        outputKey: `${sourceBatchId}/img-1/result.png`,
+        createdAt: new Date("2026-01-01T00:00:01Z"),
+      },
+    ] as any);
+    vi.spyOn(storage, "objectExists").mockResolvedValue(true);
+    vi.spyOn(storage, "copyObject").mockResolvedValue(undefined);
+    vi.spyOn(jobRepository, "createDraftBatch").mockResolvedValue({
+      id: "rerun-mixed-batch-id",
+      userId,
+      name: "Mixed Rerun",
+      config: { targets: ["face"], style: "blur", format: "jpg" },
+      whitelistKeys: [],
+      createdAt: new Date(),
+    } as any);
+    const addJobSpy = vi.spyOn(jobRepository, "addJobToBatchWithLock").mockResolvedValue({} as any);
+    vi.spyOn(jobRepository, "getBatch").mockResolvedValue({
+      id: "rerun-mixed-batch-id",
+      userId,
+      name: "Mixed Rerun",
+      config: { targets: ["face"], style: "blur", format: "jpg" },
+      whitelistKeys: [],
+      startedAt: null,
+      createdAt: new Date(),
+    } as any);
+
+    await rerunBatch(sourceBatchId, {
+      userId,
+      configJson: JSON.stringify({ targets: ["face"], style: "blur", format: "jpg" }),
+    });
+
+    const added = addJobSpy.mock.calls.map(([, job]) => job);
+    expect(added.find((j) => j.originalFilename === "clip.mp4")?.outputKey).toMatch(/\/result\.mp4$/);
+    expect(added.find((j) => j.originalFilename === "photo.png")?.outputKey).toMatch(/\/result\.jpg$/);
+  });
 });

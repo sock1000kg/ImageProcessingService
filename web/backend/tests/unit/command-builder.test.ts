@@ -19,6 +19,13 @@ describe("Command Builder and Extension Mapping (§2A & §5)", () => {
     expect(resolveOutputExtension("webp", "photo.jpg")).toBe("webp");
   });
 
+  it("always resolves videos to mp4, whatever the output format", () => {
+    for (const format of ["original", "jpg", "jpeg", "png", "webp"] as const) {
+      expect(resolveOutputExtension(format, "clip.mp4")).toBe("mp4");
+    }
+    expect(resolveOutputExtension("jpg", "CLIP.MP4")).toBe("mp4");
+  });
+
   it("builds exact §2A command without whitelist", () => {
     const config = parseBatchConfig({
       style: "pixelate",

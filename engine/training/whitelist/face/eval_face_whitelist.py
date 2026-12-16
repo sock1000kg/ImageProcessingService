@@ -163,11 +163,14 @@ def score(owners, photos, emb, key, enrol_n, seed):
             pos_missing += 1
         else:
             pos.append(profile_sim(profiles[o], e))
-    # Per stranger photo: its best similarity to a random k-subset of enrolled people (k = whitelist size).
+    # Per stranger probe: its best similarity to a random k-subset of enrolled people (k = whitelist size).
+    # Use only held-out probe photos (test_idx for owners, photo 0 for strangers) so no enrollment photo is used as a probe.
     rng = random.Random(seed)
+    owner_set = set(owners)
     best_by_k = {k: [] for k in WHITELIST_SIZES if k > 1}
     for name in sorted(photos):
-        for p in photos[name]:
+        probes = [photos[name][test_idx]] if name in owner_set else photos[name]
+        for p in probes:
             e = emb[p][key]
             if e is None:
                 continue

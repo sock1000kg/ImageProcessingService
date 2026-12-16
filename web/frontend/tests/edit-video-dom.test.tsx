@@ -1102,5 +1102,52 @@ describe("VideoResultViewer Edit mode", () => {
           .getAttribute("aria-pressed"),
       ).toBe("true");
     });
+
+    it("seeks, pauses, and highlights the matched track on an external jumpRequest", async () => {
+      vi.spyOn(api, "getJobTrackBoxes").mockResolvedValue(makeTrackBoxesFile());
+      const { container, rerender } = render(
+        <VideoResultViewer
+          job={baseJob}
+          detections={detections}
+          onRetry={vi.fn()}
+          jumpRequest={{ trackId: 2, seq: 1 }}
+        />,
+      );
+
+      const video = (await screen.findByLabelText(/redacted clip\.mp4/i)) as HTMLVideoElement;
+      const pauseSpy = vi.spyOn(video, "pause").mockImplementation(() => {});
+
+      await waitFor(() => {
+        expect(video.currentTime).toBeGreaterThan(0);
+      });
+      const landedAt = video.currentTime;
+      expect(container.querySelector(".video-box-overlay rect")).toBeTruthy();
+
+      // Re-rendering with the same seq does not re-jump after the user scrubs elsewhere.
+      video.currentTime = 0;
+      rerender(
+        <VideoResultViewer
+          job={baseJob}
+          detections={detections}
+          onRetry={vi.fn()}
+          jumpRequest={{ trackId: 2, seq: 1 }}
+        />,
+      );
+      expect(video.currentTime).toBe(0);
+
+      // A new seq jumps again.
+      rerender(
+        <VideoResultViewer
+          job={baseJob}
+          detections={detections}
+          onRetry={vi.fn()}
+          jumpRequest={{ trackId: 2, seq: 2 }}
+        />,
+      );
+      await waitFor(() => {
+        expect(video.currentTime).toBeCloseTo(landedAt, 3);
+      });
+      expect(pauseSpy).toHaveBeenCalled();
+    });
   });
 });

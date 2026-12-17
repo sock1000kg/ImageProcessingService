@@ -1,7 +1,7 @@
 import jwt from "jsonwebtoken";
 import { createHash, randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { config } from "./config";
+import { config, isDemoUserEmail } from "./config";
 import { AppError, badRequest, conflict, unauthorized } from "./errors";
 import { prisma } from "./db/prisma";
 
@@ -175,6 +175,9 @@ export async function authenticateUser(emailInput: string, password: string): Pr
 
 export async function changePassword(userId: string, currentPassword: string, nextPassword: string): Promise<void> {
   const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (user && isDemoUserEmail(user.email)) {
+    throw badRequest("This feature is not available on the demo account", "DEMO_ACCOUNT_RESTRICTED");
+  }
   if (!user || !(await verifyPassword(currentPassword, user.passwordHash))) {
     throw unauthorized("Current password is incorrect", "INVALID_CURRENT_PASSWORD");
   }

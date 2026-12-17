@@ -183,6 +183,52 @@ main:focus {
   top: 24px;
   right: 24px;
 }
+.demo-panel {
+  position: absolute;
+  top: 24px;
+  left: 24px;
+  width: min(260px, calc(100vw - 48px));
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.demo-panel-title {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-weight: 600;
+}
+.demo-panel-creds {
+  margin: 0 0 10px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-3);
+  word-break: break-all;
+}
+.demo-panel-creds p {
+  margin: 2px 0;
+}
+.demo-panel-fill {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent-text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.demo-panel-fill:hover {
+  color: var(--accent-hover);
+}
+@media (max-width: 639px) {
+  .demo-panel {
+    position: static;
+    width: min(400px, 100%);
+    margin-top: 16px;
+  }
+}
 .session-splash {
   display: grid;
   place-items: center;

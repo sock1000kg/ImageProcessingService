@@ -83,6 +83,18 @@ export const configSchema = z.object({
     .string()
     .default("")
     .transform((value) => value.trim().toLowerCase()),
+  PUBLIC_DEMO: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
+  DEMO_USER_EMAIL: z.preprocess(
+    (val) => (typeof val === "string" && val.trim() === "" ? undefined : val),
+    z.string().trim().toLowerCase().email().default("demo@redactfunnel.local"),
+  ),
+  DEMO_USER_PASSWORD: z.preprocess(
+    (val) => (typeof val === "string" && val.trim() === "" ? undefined : val),
+    z.string().min(8).max(200).optional(),
+  ),
 });
 
 // S3 allows at most 10,000 parts per multipart upload, so the biggest accepted video must fit in that many chunks.
@@ -103,4 +115,25 @@ export const config = parsed.data;
 export function uploadLimitLabel(bytes: number = config.IMAGE_UPLOAD_MAX_BYTES): string {
   const mb = bytes / (1024 * 1024);
   return `${Number(mb.toFixed(1))} MB`;
+}
+
+export interface PublicDemoCredentials {
+  email: string;
+  password: string;
+}
+
+/**
+ * Returns public demo login credentials ONLY when PUBLIC_DEMO=true and DEMO_USER_PASSWORD is set.
+ * Accepts an optional env-like object so unit tests can verify all gate combinations without reloading the module.
+ */
+export function getPublicDemoCredentials(
+  env: { PUBLIC_DEMO: boolean; DEMO_USER_EMAIL: string; DEMO_USER_PASSWORD?: string } = config,
+): PublicDemoCredentials | null {
+  if (!env.PUBLIC_DEMO || !env.DEMO_USER_PASSWORD) return null;
+  return { email: env.DEMO_USER_EMAIL, password: env.DEMO_USER_PASSWORD };
+}
+
+/** Returns true when the given email matches the configured demo account email. */
+export function isDemoUserEmail(email: string, demoUserEmail: string = config.DEMO_USER_EMAIL): boolean {
+  return email.trim().toLowerCase() === demoUserEmail.trim().toLowerCase();
 }

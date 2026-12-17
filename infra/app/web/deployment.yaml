@@ -163,6 +163,18 @@ spec:
             # Days a batch is kept before deletion. Empty = keep until the user deletes it.
             - name: RETENTION_DAYS
               value: ""
+            # Public demo mode (off by default). Credentials are only exposed on GET /api/limits when
+            # PUBLIC_DEMO=true and DEMO_USER_PASSWORD is set.
+            - name: PUBLIC_DEMO
+              value: "true"
+            - name: DEMO_USER_EMAIL
+              value: demo@redactfunnel.com
+            - name: DEMO_USER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: imgproc-web-auth
+                  key: demoPassword
+                  optional: true
       volumes:
         - name: tmp
           emptyDir: {}

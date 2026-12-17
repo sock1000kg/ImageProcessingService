@@ -1,0 +1,89 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: web-demo-reset
+  labels:
+    app.kubernetes.io/name: web-demo-reset
+    app.kubernetes.io/component: web
+spec:
+  schedule: "0 3 * * *"
+  # Set to false once demoPassword is sealed and the demo-seed/ snapshot is created.
+  suspend: false
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: web-demo-reset
+            app.kubernetes.io/component: web
+        spec:
+          restartPolicy: OnFailure
+          nodeSelector:
+            kubernetes.io/hostname: home-server
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: web-demo-reset
+              image: socknot1000kg/imgproc-web:main
+              imagePullPolicy: Always
+              command: ["node", "backend/dist/scripts/demo.js", "reset"]
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+              env:
+                - name: MINIO_ENDPOINT
+                  value: minio
+                - name: MINIO_PORT
+                  value: "9000"
+                - name: MINIO_USE_SSL
+                  value: "false"
+                - name: MINIO_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: imgproc-minio
+                      key: rootUser
+                - name: MINIO_SECRET_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: imgproc-minio
+                      key: rootPassword
+                # PGPASSWORD must precede DATABASE_URL for $(PGPASSWORD) expansion.
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: imgproc-postgres
+                      key: password
+                - name: DATABASE_URL
+                  value: postgresql://imgproc:$(PGPASSWORD)@postgresql:5432/imgproc
+                - name: DEMO_USER_EMAIL
+                  value: demo@redactfunnel.local
+                - name: DEMO_USER_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: imgproc-web-auth
+                      key: demoPassword
+                      optional: true
+          volumes:
+            - name: tmp
+              emptyDir: {}

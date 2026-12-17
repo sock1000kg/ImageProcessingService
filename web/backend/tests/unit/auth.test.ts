@@ -18,6 +18,7 @@ vi.mock("../../src/db/prisma", () => ({
 import { config } from "../../src/config";
 import { prisma } from "../../src/db/prisma";
 import {
+  changePassword,
   createAccessToken,
   hashPassword,
   normalizeEmail,
@@ -91,5 +92,17 @@ describe("Refresh rotation and registration races", () => {
   it("rejects a wrong registration key", async () => {
     await expect(registerUser("a@example.com", "password123", "nope")).rejects.toMatchObject({ status: 401 });
     expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects changePassword for the configured demo user with 400 DEMO_ACCOUNT_RESTRICTED", async () => {
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      id: "demo-id",
+      email: "demo@redactfunnel.local",
+      passwordHash: "unused",
+    } as never);
+    await expect(changePassword("demo-id", "old-password-123", "new-password-123")).rejects.toMatchObject({
+      status: 400,
+      code: "DEMO_ACCOUNT_RESTRICTED",
+    });
   });
 });

@@ -21,7 +21,10 @@
     "db:generate": "prisma generate",
     "dev:backend": "tsx watch backend/src/server.ts",
     "dev:frontend": "vite --config frontend/vite.config.ts",
-    "start": "node backend/dist/server.js"
+    "start": "node backend/dist/server.js",
+    "demo:seed": "tsx backend/src/scripts/demo.ts seed",
+    "demo:reset": "tsx backend/src/scripts/demo.ts reset",
+    "demo:snapshot": "tsx backend/src/scripts/demo.ts snapshot"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1159.0",

@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web-demo-config
+  labels:
+    app.kubernetes.io/name: web-demo-config
+    app.kubernetes.io/component: web
+data:
+  # Single source of truth for the demo account email, shared by deployment/web and cronjob/web-demo-reset.
+  DEMO_USER_EMAIL: demo@redactfunnel.com

@@ -391,16 +391,16 @@ describe("demo.service", () => {
 
     // 1. Idempotent when already seeded
     const txFaceListCreateMany = vi.fn();
-    const txBatchCreate = vi.fn();
+    const txBatchCreateMany = vi.fn();
     const txJobCreateMany = vi.fn();
     const prismaSeeded = {
       user: { findUnique: vi.fn(async () => demoUser), create: vi.fn() },
       batch: { count: vi.fn(async () => 1) },
       faceList: { count: vi.fn(async () => 0) },
-      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<void>) =>
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<void>, _opts?: unknown) =>
         cb({
           faceList: { createMany: txFaceListCreateMany },
-          batch: { create: txBatchCreate },
+          batch: { createMany: txBatchCreateMany },
           job: { createMany: txJobCreateMany },
         }),
       ),
@@ -545,14 +545,21 @@ describe("demo.service", () => {
       },
     );
 
+    expect(prismaEmpty.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      maxWait: 10_000,
+      timeout: 60_000,
+    });
+
     expect(txFaceListCreateMany).toHaveBeenCalledTimes(1);
     const createdLists = txFaceListCreateMany.mock.calls[0][0].data;
     expect(createdLists).toHaveLength(1);
     expect(createdLists[0].id).toBe("00000000-0000-4000-8000-000000000001");
     expect(createdLists[0].keys).toEqual(["lists/demo-user-id/00000000-0000-4000-8000-000000000001/alice.jpg"]);
 
-    expect(txBatchCreate).toHaveBeenCalledTimes(1);
-    const createdBatch = txBatchCreate.mock.calls[0][0].data;
+    expect(txBatchCreateMany).toHaveBeenCalledTimes(1);
+    const createdBatches = txBatchCreateMany.mock.calls[0][0].data;
+    expect(createdBatches).toHaveLength(1);
+    const createdBatch = createdBatches[0];
     expect(createdBatch.id).toBe("00000000-0000-4000-8000-000000000002");
     expect(createdBatch.whitelistKeys).toEqual([
       "lists/demo-user-id/00000000-0000-4000-8000-000000000001/alice.jpg",
@@ -569,6 +576,90 @@ describe("demo.service", () => {
     expect(createdJobs[0].id).toBe("00000000-0000-4000-8000-000000000003");
     expect(createdJobs[1].id).toBe("00000000-0000-4000-8000-000000000004");
     expect(createdJobs[1].replacesJobId).toBe("00000000-0000-4000-8000-000000000003");
+  });
+
+  it("seedDemoAccount({ force: true }) restores the manifest even when demo user already has batches/face lists", async () => {
+    const storage = createMockStorage();
+    const demoUser = { id: "demo-user-id", email: "demo@redactfunnel.local", passwordHash: "hash" };
+    const manifest: DemoSnapshotManifest = {
+      version: 1,
+      snapshotId: "snap-force",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      faceLists: [],
+      batches: [
+        {
+          sourceBatchId: "batch-1",
+          name: "Forced Batch",
+          config: { style: "blur" },
+          whitelistKeys: [],
+          whitelistNames: {},
+          whitelistDeletedAt: null,
+          startedAt: "2026-01-01T00:00:00.000Z",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          jobs: [
+            {
+              sourceJobId: "job-1",
+              originalFilename: "photo.jpg",
+              inputSnapshotKey: "demo-seed/snap-force/batches/batch-1/job-1/photo.jpg",
+              outputSnapshotKey: "demo-seed/snap-force/batches/batch-1/job-1/result.jpg",
+              inputFilename: "photo.jpg",
+              outputFilename: "result.jpg",
+              inputBytes: 100,
+              resultBytes: 90,
+              status: JobStatus.COMPLETED,
+              progress: 100,
+              stage: null,
+              resultSummary: null,
+              error: null,
+              whitelistRefs: [],
+              replacesSourceJobId: null,
+              reviewedAt: null,
+              reviewedTrackIds: [],
+              createdAt: "2026-01-01T00:00:00.000Z",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        },
+      ],
+    };
+    storage.existing.add(`${UPLOADS_BUCKET}/demo-seed/snap-force/batches/batch-1/job-1/photo.jpg`);
+    storage.existing.add(`${RESULTS_BUCKET}/demo-seed/snap-force/batches/batch-1/job-1/result.jpg`);
+
+    const txFaceListCreateMany = vi.fn();
+    const txBatchCreateMany = vi.fn();
+    const txJobCreateMany = vi.fn();
+    const prismaMock = {
+      user: { findUnique: vi.fn(async () => demoUser), create: vi.fn() },
+      batch: { count: vi.fn(async () => 2) },
+      faceList: { count: vi.fn(async () => 1) },
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<void>, _opts?: unknown) =>
+        cb({
+          faceList: { createMany: txFaceListCreateMany },
+          batch: { createMany: txBatchCreateMany },
+          job: { createMany: txJobCreateMany },
+        }),
+      ),
+    };
+
+    await seedDemoAccount(
+      { strict: true, preloadedManifest: manifest, force: true },
+      {
+        prisma: prismaMock as never,
+        storage: storage as never,
+        config: { DEMO_USER_EMAIL: "demo@redactfunnel.local" },
+        randomUUID: nextUuid,
+        log: vi.fn(),
+      },
+    );
+
+    expect(txBatchCreateMany).toHaveBeenCalledTimes(1);
+    expect(txBatchCreateMany.mock.calls[0][0].data).toHaveLength(1);
+    expect(txJobCreateMany).toHaveBeenCalledTimes(1);
+    expect(txJobCreateMany.mock.calls[0][0].data).toHaveLength(1);
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      maxWait: 10_000,
+      timeout: 60_000,
+    });
   });
 
   it("resetDemoAccount fails cleanly in strict mode without wiping MinIO or DB when manifest is missing or invalid", async () => {
@@ -619,13 +710,13 @@ describe("demo.service", () => {
         findMany: vi.fn(async () => [{ id: "sess-1", objectKey: "old-batch/up.mp4", uploadId: "up-1" }]),
       },
       batch: {
-        findMany: vi.fn(async () => [{ id: "old-batch-1" }]),
+        findMany: vi.fn(async () => [{ id: "old-batch-1", whitelistKeys: [], jobs: [] }]),
         count: vi.fn(async () => 0),
       },
       faceList: {
         count: vi.fn(async () => 0),
       },
-      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<void>) =>
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<void>, _opts?: unknown) =>
         cb({
           uploadSession: {
             deleteMany: vi.fn(async () => {
@@ -675,5 +766,169 @@ describe("demo.service", () => {
     expect(updatedUsers).toEqual([{ id: "demo-user-id", passwordHash: "hashed:new-password-123" }]);
     expect(storage.getObjectStream).toHaveBeenCalledTimes(1);
     expect(storage.getObjectStream).toHaveBeenCalledWith(UPLOADS_BUCKET, DEMO_SEED_MANIFEST_KEY);
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      maxWait: 10_000,
+      timeout: 60_000,
+    });
+  });
+
+  it("resetDemoAccount preserves active (QUEUED/PROCESSING) batches and referenced face lists while wiping inactive ones and restoring snapshot", async () => {
+    const storage = createMockStorage();
+    const manifest: DemoSnapshotManifest = {
+      version: 1,
+      snapshotId: "snap-1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      faceLists: [
+        {
+          sourceListId: "golden-list",
+          name: "Golden Team",
+          keys: ["demo-seed/snap-1/lists/golden-list/alice.jpg"],
+          faceNames: { "demo-seed/snap-1/lists/golden-list/alice.jpg": "Alice" },
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+      batches: [
+        {
+          sourceBatchId: "golden-batch",
+          name: "Golden Batch",
+          config: { style: "blur" },
+          whitelistKeys: ["demo-seed/snap-1/lists/golden-list/alice.jpg"],
+          whitelistNames: { "demo-seed/snap-1/lists/golden-list/alice.jpg": "Alice" },
+          whitelistDeletedAt: null,
+          startedAt: "2026-01-01T00:00:00.000Z",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          jobs: [
+            {
+              sourceJobId: "golden-job",
+              originalFilename: "photo.jpg",
+              inputSnapshotKey: "demo-seed/snap-1/batches/golden-batch/golden-job/photo.jpg",
+              outputSnapshotKey: "demo-seed/snap-1/batches/golden-batch/golden-job/result.jpg",
+              inputFilename: "photo.jpg",
+              outputFilename: "result.jpg",
+              inputBytes: 100,
+              resultBytes: 90,
+              status: JobStatus.COMPLETED,
+              progress: 100,
+              stage: null,
+              resultSummary: null,
+              error: null,
+              whitelistRefs: [0],
+              replacesSourceJobId: null,
+              reviewedAt: null,
+              reviewedTrackIds: [],
+              createdAt: "2026-01-01T00:00:00.000Z",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        },
+      ],
+    };
+    storage.existing.add(`${UPLOADS_BUCKET}/demo-seed/snap-1/lists/golden-list/alice.jpg`);
+    storage.existing.add(`${UPLOADS_BUCKET}/demo-seed/snap-1/batches/golden-batch/golden-job/photo.jpg`);
+    storage.existing.add(`${RESULTS_BUCKET}/demo-seed/snap-1/batches/golden-batch/golden-job/result.jpg`);
+    await storage.putObject(UPLOADS_BUCKET, DEMO_SEED_MANIFEST_KEY, JSON.stringify(manifest));
+
+    const demoUser = { id: "demo-user-id", email: "demo@redactfunnel.local", passwordHash: "old-hash" };
+    const uploadSessionDeleteMany = vi.fn(async () => {});
+    const batchDeleteMany = vi.fn(async () => {});
+    const faceListDeleteMany = vi.fn(async () => {});
+    const refreshTokenDeleteMany = vi.fn(async () => {});
+    const txFaceListCreateMany = vi.fn(async () => {});
+    const txBatchCreateMany = vi.fn(async () => {});
+    const txJobCreateMany = vi.fn(async () => {});
+    const logs: string[] = [];
+
+    const prismaMock = {
+      user: {
+        findUnique: vi.fn(async () => demoUser),
+      },
+      batch: {
+        findMany: vi.fn(async () => [
+          {
+            id: "active-batch-1",
+            whitelistKeys: ["lists/demo-user-id/protected-list-1/bob.jpg", "active-batch-1/whitelist/local.jpg"],
+            jobs: [{ id: "active-job-1" }],
+          },
+          {
+            id: "inactive-batch-1",
+            whitelistKeys: ["lists/demo-user-id/unreferenced-list-1/carol.jpg"],
+            jobs: [],
+          },
+        ]),
+        count: vi.fn(async () => 1),
+      },
+      uploadSession: {
+        findMany: vi.fn(async () => [{ id: "sess-inactive", objectKey: "inactive-batch-1/up.mp4", uploadId: "up-1" }]),
+      },
+      faceList: {
+        findMany: vi.fn(async () => [{ id: "unreferenced-list-1" }]),
+        count: vi.fn(async () => 1),
+      },
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<void>, _opts?: unknown) =>
+        cb({
+          uploadSession: { deleteMany: uploadSessionDeleteMany },
+          batch: { deleteMany: batchDeleteMany, createMany: txBatchCreateMany },
+          faceList: { deleteMany: faceListDeleteMany, createMany: txFaceListCreateMany },
+          job: { createMany: txJobCreateMany },
+          refreshToken: { deleteMany: refreshTokenDeleteMany },
+          user: { update: vi.fn() },
+        }),
+      ),
+    };
+
+    await resetDemoAccount(
+      { strict: true },
+      {
+        prisma: prismaMock as never,
+        storage: storage as never,
+        config: { DEMO_USER_EMAIL: "demo@redactfunnel.local" },
+        randomUUID: nextUuid,
+        log: (m) => logs.push(m),
+      },
+    );
+
+    // Active batch and its protected face list are NOT deleted in MinIO
+    expect(storage.deletePrefix).not.toHaveBeenCalledWith(UPLOADS_BUCKET, "active-batch-1/");
+    expect(storage.deletePrefix).not.toHaveBeenCalledWith(RESULTS_BUCKET, "active-batch-1/");
+    expect(storage.deletePrefix).not.toHaveBeenCalledWith(UPLOADS_BUCKET, "lists/demo-user-id/");
+    expect(storage.deletePrefix).not.toHaveBeenCalledWith(UPLOADS_BUCKET, "lists/demo-user-id/protected-list-1/");
+
+    // Inactive batch and unreferenced face list ARE deleted in MinIO
+    expect(storage.deletePrefix).toHaveBeenCalledWith(UPLOADS_BUCKET, "inactive-batch-1/");
+    expect(storage.deletePrefix).toHaveBeenCalledWith(RESULTS_BUCKET, "inactive-batch-1/");
+    expect(storage.deletePrefix).toHaveBeenCalledWith(UPLOADS_BUCKET, "lists/demo-user-id/unreferenced-list-1/");
+
+    // DB queries and deleteMany exclude active batches and protected face lists
+    expect(prismaMock.uploadSession.findMany).toHaveBeenCalledWith({
+      where: { userId: "demo-user-id", batchId: { notIn: ["active-batch-1"] } },
+      select: { id: true, objectKey: true, uploadId: true },
+    });
+    expect(prismaMock.faceList.findMany).toHaveBeenCalledWith({
+      where: { userId: "demo-user-id", id: { notIn: ["protected-list-1"] } },
+      select: { id: true },
+    });
+    expect(uploadSessionDeleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ["sess-inactive"] } },
+    });
+    expect(batchDeleteMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ["inactive-batch-1"] },
+        jobs: { none: { status: { in: [JobStatus.QUEUED, JobStatus.PROCESSING] } } },
+      },
+    });
+    expect(faceListDeleteMany).toHaveBeenCalledWith({
+      where: { userId: "demo-user-id", id: { notIn: ["protected-list-1"] } },
+    });
+
+    expect(logs).toContain("Skipped 1 active batch(es) during demo reset");
+
+    // Golden snapshot is still restored alongside the active batch
+    expect(txFaceListCreateMany).toHaveBeenCalledTimes(1);
+    expect(txBatchCreateMany).toHaveBeenCalledTimes(1);
+    expect(txJobCreateMany).toHaveBeenCalledTimes(1);
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      maxWait: 10_000,
+      timeout: 60_000,
+    });
   });
 });

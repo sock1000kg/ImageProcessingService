@@ -3,7 +3,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
-import { Prisma } from "../generated/prisma/client";
+import { JobStatus, Prisma } from "../generated/prisma/client";
 import { hashPassword, normalizeEmail } from "../auth";
 import { config } from "../config";
 import { prisma } from "../db/prisma";
@@ -24,6 +24,8 @@ import {
 
 export { DEMO_SEED_MANIFEST_KEY, DEMO_SEED_PREFIX };
 export type { DemoSnapshotBatch, DemoSnapshotFaceList, DemoSnapshotJob, DemoSnapshotManifest } from "./demo-snapshot";
+
+const DEMO_TX_OPTIONS = { maxWait: 10_000, timeout: 60_000 };
 
 export interface DemoServiceDeps {
   prisma?: typeof prisma;
@@ -261,20 +263,22 @@ export async function snapshotDemoFromUser(
  * Idempotently seeds the demo account from `uploads/demo-seed/manifest.json`.
  */
 export async function seedDemoAccount(
-  options?: { strict?: boolean; preloadedManifest?: DemoSnapshotManifest | null },
+  options?: { strict?: boolean; preloadedManifest?: DemoSnapshotManifest | null; force?: boolean },
   deps?: DemoServiceDeps,
 ): Promise<void> {
   const d = resolveDeps(deps);
   const demoUser = await ensureDemoUser(d);
 
-  const [existingBatches, existingFaceLists] = await Promise.all([
-    d.prisma.batch.count({ where: { userId: demoUser.id } }),
-    d.prisma.faceList.count({ where: { userId: demoUser.id } }),
-  ]);
+  if (!options?.force) {
+    const [existingBatches, existingFaceLists] = await Promise.all([
+      d.prisma.batch.count({ where: { userId: demoUser.id } }),
+      d.prisma.faceList.count({ where: { userId: demoUser.id } }),
+    ]);
 
-  if (existingBatches > 0 || existingFaceLists > 0) {
-    d.log("Demo account already seeded");
-    return;
+    if (existingBatches > 0 || existingFaceLists > 0) {
+      d.log("Demo account already seeded");
+      return;
+    }
   }
 
   const manifest =
@@ -314,10 +318,8 @@ export async function seedDemoAccount(
     });
   }
 
-  const batchInserts: Array<{
-    batch: Prisma.BatchUncheckedCreateInput;
-    jobs: Prisma.JobCreateManyInput[];
-  }> = [];
+  const batchRows: Prisma.BatchCreateManyInput[] = [];
+  const jobRows: Prisma.JobCreateManyInput[] = [];
 
   for (const batch of manifest.batches) {
     const newBatchId = d.randomUUID();
@@ -339,7 +341,7 @@ export async function seedDemoAccount(
       if (batch.whitelistNames[snapKey]) restoredWhitelistNames[restoredKey] = batch.whitelistNames[snapKey];
     }
 
-    const jobRows: Prisma.JobCreateManyInput[] = batch.jobs.map((job) => {
+    for (const job of batch.jobs) {
       const newJobId = jobIdMap.get(job.sourceJobId)!;
       const inputKey = `${newBatchId}/${newJobId}/${job.inputFilename}`;
       const outputKey = `${newBatchId}/${newJobId}/${job.outputFilename}`;
@@ -351,7 +353,7 @@ export async function seedDemoAccount(
         copyTasks.push({ bucket: RESULTS_BUCKET, sourceKey: job.outputSnapshotKey, destKey: outputKey });
       }
 
-      return {
+      jobRows.push({
         id: newJobId,
         batchId: newBatchId,
         originalFilename: job.originalFilename,
@@ -370,22 +372,19 @@ export async function seedDemoAccount(
         reviewedTrackIds: job.reviewedTrackIds,
         createdAt: new Date(job.createdAt),
         updatedAt: new Date(job.updatedAt),
-      };
-    });
+      });
+    }
 
-    batchInserts.push({
-      batch: {
-        id: newBatchId,
-        userId: demoUser.id,
-        name: batch.name,
-        config: batch.config as Prisma.InputJsonValue,
-        whitelistKeys: restoredWhitelistKeys,
-        whitelistNames: restoredWhitelistNames,
-        whitelistDeletedAt: batch.whitelistDeletedAt ? new Date(batch.whitelistDeletedAt) : null,
-        startedAt: batch.startedAt ? new Date(batch.startedAt) : null,
-        createdAt: new Date(batch.createdAt),
-      },
-      jobs: jobRows,
+    batchRows.push({
+      id: newBatchId,
+      userId: demoUser.id,
+      name: batch.name,
+      config: batch.config as Prisma.InputJsonValue,
+      whitelistKeys: restoredWhitelistKeys,
+      whitelistNames: restoredWhitelistNames,
+      whitelistDeletedAt: batch.whitelistDeletedAt ? new Date(batch.whitelistDeletedAt) : null,
+      startedAt: batch.startedAt ? new Date(batch.startedAt) : null,
+      createdAt: new Date(batch.createdAt),
     });
   }
 
@@ -397,15 +396,15 @@ export async function seedDemoAccount(
     if (faceListRows.length > 0) {
       await tx.faceList.createMany({ data: faceListRows });
     }
-    for (const entry of batchInserts) {
-      await tx.batch.create({ data: entry.batch });
-      if (entry.jobs.length > 0) {
-        await tx.job.createMany({ data: entry.jobs });
-      }
+    if (batchRows.length > 0) {
+      await tx.batch.createMany({ data: batchRows });
     }
-  });
+    if (jobRows.length > 0) {
+      await tx.job.createMany({ data: jobRows });
+    }
+  }, DEMO_TX_OPTIONS);
 
-  d.log(`Demo account seeded (${faceListRows.length} face lists, ${batchInserts.length} batches)`);
+  d.log(`Demo account seeded (${faceListRows.length} face lists, ${batchRows.length} batches)`);
 }
 
 /**
@@ -429,15 +428,51 @@ export async function resetDemoAccount(options?: { strict?: boolean }, deps?: De
     return;
   }
 
-  const [uploadSessions, batches] = await Promise.all([
+  const batches = await d.prisma.batch.findMany({
+    where: { userId: demoUser.id },
+    select: {
+      id: true,
+      whitelistKeys: true,
+      jobs: {
+        where: { status: { in: [JobStatus.QUEUED, JobStatus.PROCESSING] } },
+        select: { id: true },
+        take: 1,
+      },
+    },
+  });
+
+  const activeBatches = batches.filter((b) => b.jobs.length > 0);
+  const inactiveBatches = batches.filter((b) => b.jobs.length === 0);
+  const activeBatchIds = activeBatches.map((b) => b.id);
+  const inactiveBatchIds = inactiveBatches.map((b) => b.id);
+
+  const listPrefix = `lists/${demoUser.id}/`;
+  const protectedFaceListIds = new Set<string>();
+  for (const batch of activeBatches) {
+    for (const key of batch.whitelistKeys) {
+      if (key.startsWith(listPrefix)) {
+        const listId = key.slice(listPrefix.length).split("/")[0];
+        if (listId) {
+          protectedFaceListIds.add(listId);
+        }
+      }
+    }
+  }
+
+  const [uploadSessions, unreferencedFaceLists] = await Promise.all([
     d.prisma.uploadSession.findMany({
-      where: { userId: demoUser.id },
+      where: { userId: demoUser.id, batchId: { notIn: activeBatchIds } },
       select: { id: true, objectKey: true, uploadId: true },
     }),
-    d.prisma.batch.findMany({
-      where: { userId: demoUser.id },
-      select: { id: true },
-    }),
+    protectedFaceListIds.size > 0
+      ? d.prisma.faceList.findMany({
+          where: {
+            userId: demoUser.id,
+            id: { notIn: [...protectedFaceListIds] },
+          },
+          select: { id: true },
+        })
+      : Promise.resolve(null),
   ]);
 
   await runWithConcurrency(uploadSessions, COPY_CONCURRENCY, async (session) => {
@@ -445,12 +480,17 @@ export async function resetDemoAccount(options?: { strict?: boolean }, deps?: De
     await d.storage.deleteObject(UPLOADS_BUCKET, session.objectKey).catch(() => {});
   });
 
+  const faceListPrefixesToDelete =
+    unreferencedFaceLists !== null
+      ? unreferencedFaceLists.map((fl) => ({ bucket: UPLOADS_BUCKET, prefix: `${listPrefix}${fl.id}/` }))
+      : [{ bucket: UPLOADS_BUCKET, prefix: listPrefix }];
+
   const prefixesToDelete: Array<{ bucket: string; prefix: string }> = [
-    ...batches.flatMap((batch) => [
+    ...inactiveBatches.flatMap((batch) => [
       { bucket: UPLOADS_BUCKET, prefix: `${batch.id}/` },
       { bucket: RESULTS_BUCKET, prefix: `${batch.id}/` },
     ]),
-    { bucket: UPLOADS_BUCKET, prefix: `lists/${demoUser.id}/` },
+    ...faceListPrefixesToDelete,
   ];
   await runWithConcurrency(prefixesToDelete, COPY_CONCURRENCY, async ({ bucket, prefix }) => {
     await d.storage.deletePrefix(bucket, prefix);
@@ -458,10 +498,23 @@ export async function resetDemoAccount(options?: { strict?: boolean }, deps?: De
 
   const nextPasswordHash = d.config.DEMO_USER_PASSWORD ? await d.hashPassword(d.config.DEMO_USER_PASSWORD) : null;
 
+  const uploadSessionIds = uploadSessions.map((s) => s.id);
+
   await d.prisma.$transaction(async (tx) => {
-    await tx.uploadSession.deleteMany({ where: { userId: demoUser.id } });
-    await tx.batch.deleteMany({ where: { userId: demoUser.id } });
-    await tx.faceList.deleteMany({ where: { userId: demoUser.id } });
+    if (uploadSessionIds.length > 0) {
+      await tx.uploadSession.deleteMany({ where: { id: { in: uploadSessionIds } } });
+    }
+    if (inactiveBatchIds.length > 0) {
+      await tx.batch.deleteMany({
+        where: {
+          id: { in: inactiveBatchIds },
+          jobs: { none: { status: { in: [JobStatus.QUEUED, JobStatus.PROCESSING] } } },
+        },
+      });
+    }
+    await tx.faceList.deleteMany({
+      where: { userId: demoUser.id, id: { notIn: [...protectedFaceListIds] } },
+    });
     await tx.refreshToken.deleteMany({ where: { userId: demoUser.id } });
     if (nextPasswordHash) {
       await tx.user.update({
@@ -469,7 +522,11 @@ export async function resetDemoAccount(options?: { strict?: boolean }, deps?: De
         data: { passwordHash: nextPasswordHash },
       });
     }
-  });
+  }, DEMO_TX_OPTIONS);
 
-  await seedDemoAccount({ strict, preloadedManifest: manifest }, d);
+  if (activeBatchIds.length > 0) {
+    d.log(`Skipped ${activeBatchIds.length} active batch(es) during demo reset`);
+  }
+
+  await seedDemoAccount({ strict, preloadedManifest: manifest, force: true }, d);
 }

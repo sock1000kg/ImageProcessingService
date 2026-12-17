@@ -168,7 +168,10 @@ spec:
             - name: PUBLIC_DEMO
               value: "true"
             - name: DEMO_USER_EMAIL
-              value: demo@redactfunnel.com
+              valueFrom:
+                configMapKeyRef:
+                  name: web-demo-config
+                  key: DEMO_USER_EMAIL
             - name: DEMO_USER_PASSWORD
               valueFrom:
                 secretKeyRef:

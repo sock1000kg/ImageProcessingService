@@ -8,7 +8,6 @@ import { UPLOADS_BUCKET, storage } from "../storage";
 
 export const DEMO_SEED_PREFIX = "demo-seed/";
 export const DEMO_SEED_MANIFEST_KEY = `${DEMO_SEED_PREFIX}manifest.json`;
-export const COPY_CONCURRENCY = 8;
 
 const jsonValueSchema = z.custom<Prisma.JsonValue>((val) => val !== undefined);
 
@@ -66,26 +65,6 @@ export type DemoSnapshotFaceList = z.infer<typeof demoSnapshotFaceListSchema>;
 export type DemoSnapshotJob = z.infer<typeof demoSnapshotJobSchema>;
 export type DemoSnapshotBatch = z.infer<typeof demoSnapshotBatchSchema>;
 export type DemoSnapshotManifest = z.infer<typeof demoSnapshotManifestSchema>;
-
-/**
- * Runs async tasks with bounded concurrency so large batches copy/delete quickly without saturating S3 connections.
- */
-export async function runWithConcurrency<T>(
-  items: T[],
-  limit: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
-  if (items.length === 0) return;
-  let index = 0;
-  const workerCount = Math.min(limit, items.length);
-  const runners = Array.from({ length: workerCount }, async () => {
-    while (index < items.length) {
-      const current = items[index++];
-      await worker(current);
-    }
-  });
-  await Promise.all(runners);
-}
 
 /**
  * Copies an object if it exists; returns false on 404 / NoSuchKey / NotFound and rethrows other errors.

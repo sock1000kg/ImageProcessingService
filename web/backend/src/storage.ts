@@ -23,6 +23,27 @@ import { config } from "./config";
 
 export const UPLOADS_BUCKET = "uploads";
 export const RESULTS_BUCKET = "results";
+export const STORAGE_CONCURRENCY = 8;
+
+/**
+ * Runs async storage tasks with bounded concurrency so large batches copy/delete quickly without saturating connections.
+ */
+export async function runWithConcurrency<T>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  let index = 0;
+  const workerCount = Math.min(limit, items.length);
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (index < items.length) {
+      const current = items[index++];
+      await worker(current);
+    }
+  });
+  await Promise.all(runners);
+}
 
 const endpoint = `${config.MINIO_USE_SSL ? "https" : "http"}://${config.MINIO_ENDPOINT}:${config.MINIO_PORT}`;
 

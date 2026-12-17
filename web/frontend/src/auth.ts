@@ -83,18 +83,37 @@ export async function logout(): Promise<void> {
   setAccessToken(null);
 }
 
-export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
-  const response = await fetch("/api/auth/change-password", {
-    method: "POST",
+async function authedAuthRequest(
+  path: string,
+  method: "POST" | "DELETE",
+  body: Record<string, unknown>,
+  fallbackError: string,
+): Promise<void> {
+  const response = await fetch(path, {
+    method,
     headers: {
       "Content-Type": "application/json",
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     },
     credentials: "include",
-    body: JSON.stringify({ currentPassword, newPassword }),
+    body: JSON.stringify(body),
   });
   if (!response.ok) {
     const data = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
-    throw new Error(data.error?.message ?? "Could not change password");
+    throw new Error(data.error?.message ?? fallbackError);
   }
+}
+
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await authedAuthRequest(
+    "/api/auth/change-password",
+    "POST",
+    { currentPassword, newPassword },
+    "Could not change password",
+  );
+}
+
+export async function deleteAccount(password: string, confirmEmail: string): Promise<void> {
+  await authedAuthRequest("/api/auth/me", "DELETE", { password, confirmEmail }, "Could not delete account");
+  setAccessToken(null);
 }

@@ -7,9 +7,8 @@ import { JobStatus, Prisma } from "../generated/prisma/client";
 import { hashPassword, normalizeEmail } from "../auth";
 import { config } from "../config";
 import { prisma } from "../db/prisma";
-import { RESULTS_BUCKET, UPLOADS_BUCKET, storage } from "../storage";
+import { RESULTS_BUCKET, STORAGE_CONCURRENCY, UPLOADS_BUCKET, runWithConcurrency, storage } from "../storage";
 import {
-  COPY_CONCURRENCY,
   DEMO_SEED_MANIFEST_KEY,
   DEMO_SEED_PREFIX,
   DemoSnapshotBatch,
@@ -17,7 +16,6 @@ import {
   DemoSnapshotManifest,
   copyObjectIfExists,
   readDemoManifest,
-  runWithConcurrency,
   toJsonInput,
   toStringRecord,
 } from "./demo-snapshot";
@@ -142,7 +140,7 @@ export async function snapshotDemoFromUser(
   }
 
   const copiedKeys = new Set<string>();
-  await runWithConcurrency(copyTasks, COPY_CONCURRENCY, async (task) => {
+  await runWithConcurrency(copyTasks, STORAGE_CONCURRENCY, async (task) => {
     if (await copyObjectIfExists(d.storage, task.bucket, task.sourceKey, task.destKey)) {
       copiedKeys.add(`${task.bucket}/${task.destKey}`);
     }
@@ -388,7 +386,7 @@ export async function seedDemoAccount(
     });
   }
 
-  await runWithConcurrency(copyTasks, COPY_CONCURRENCY, async (task) => {
+  await runWithConcurrency(copyTasks, STORAGE_CONCURRENCY, async (task) => {
     await d.storage.copyObject(task.bucket, task.sourceKey, task.destKey);
   });
 
@@ -475,7 +473,7 @@ export async function resetDemoAccount(options?: { strict?: boolean }, deps?: De
       : Promise.resolve(null),
   ]);
 
-  await runWithConcurrency(uploadSessions, COPY_CONCURRENCY, async (session) => {
+  await runWithConcurrency(uploadSessions, STORAGE_CONCURRENCY, async (session) => {
     await d.storage.abortMultipartUpload(UPLOADS_BUCKET, session.objectKey, session.uploadId).catch(() => {});
     await d.storage.deleteObject(UPLOADS_BUCKET, session.objectKey).catch(() => {});
   });
@@ -492,7 +490,7 @@ export async function resetDemoAccount(options?: { strict?: boolean }, deps?: De
     ]),
     ...faceListPrefixesToDelete,
   ];
-  await runWithConcurrency(prefixesToDelete, COPY_CONCURRENCY, async ({ bucket, prefix }) => {
+  await runWithConcurrency(prefixesToDelete, STORAGE_CONCURRENCY, async ({ bucket, prefix }) => {
     await d.storage.deletePrefix(bucket, prefix);
   });
 

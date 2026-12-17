@@ -5,6 +5,7 @@ vi.mock("../../src/db/prisma", () => ({
     user: {
       findUnique: vi.fn(),
       create: vi.fn(),
+      delete: vi.fn(),
     },
     refreshToken: {
       create: vi.fn(),
@@ -12,14 +13,39 @@ vi.mock("../../src/db/prisma", () => ({
       update: vi.fn(),
       updateMany: vi.fn(),
     },
+    job: {
+      count: vi.fn(),
+    },
+    uploadSession: {
+      findMany: vi.fn(),
+    },
+    batch: {
+      findMany: vi.fn(),
+    },
   },
 }));
 
+vi.mock("../../src/storage", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/storage")>();
+  return {
+    ...actual,
+    UPLOADS_BUCKET: "uploads",
+    RESULTS_BUCKET: "results",
+    storage: {
+      abortMultipartUpload: vi.fn().mockResolvedValue(undefined),
+      deleteObject: vi.fn().mockResolvedValue(undefined),
+      deletePrefix: vi.fn().mockResolvedValue(undefined),
+    },
+  };
+});
+
 import { config } from "../../src/config";
 import { prisma } from "../../src/db/prisma";
+import { storage } from "../../src/storage";
 import {
   changePassword,
   createAccessToken,
+  deleteAccount,
   hashPassword,
   normalizeEmail,
   registerUser,
@@ -27,6 +53,7 @@ import {
   verifyAccessToken,
   verifyPassword,
 } from "../../src/auth";
+import { deleteAccountHandler } from "../../src/controllers/auth.controller";
 
 describe("Authentication primitives", () => {
   beforeEach(() => {
@@ -104,5 +131,123 @@ describe("Refresh rotation and registration races", () => {
       status: 400,
       code: "DEMO_ACCOUNT_RESTRICTED",
     });
+  });
+});
+
+describe("Account deletion", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("rejects demo account deletion with 400 DEMO_ACCOUNT_RESTRICTED", async () => {
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      id: "demo-id",
+      email: "demo@redactfunnel.local",
+      passwordHash: "unused",
+    } as never);
+
+    await expect(deleteAccount("demo-id", "password123", "demo@redactfunnel.local")).rejects.toMatchObject({
+      status: 400,
+      code: "DEMO_ACCOUNT_RESTRICTED",
+    });
+    expect(prisma.user.delete).not.toHaveBeenCalled();
+  });
+
+  it("rejects wrong password with 401 INVALID_PASSWORD", async () => {
+    const passwordHash = await hashPassword("correct-password-123");
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      id: "user-1",
+      email: "user@example.com",
+      passwordHash,
+    } as never);
+
+    await expect(deleteAccount("user-1", "wrong-password-123", "user@example.com")).rejects.toMatchObject({
+      status: 401,
+      code: "INVALID_PASSWORD",
+    });
+    expect(prisma.user.delete).not.toHaveBeenCalled();
+  });
+
+  it("rejects mismatched confirmEmail with 400 EMAIL_MISMATCH", async () => {
+    const passwordHash = await hashPassword("correct-password-123");
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      id: "user-1",
+      email: "user@example.com",
+      passwordHash,
+    } as never);
+
+    await expect(deleteAccount("user-1", "correct-password-123", "other@example.com")).rejects.toMatchObject({
+      status: 400,
+      code: "EMAIL_MISMATCH",
+    });
+    expect(prisma.user.delete).not.toHaveBeenCalled();
+  });
+
+  it("rejects deletion when user has QUEUED or PROCESSING jobs with 409 ACTIVE_BATCHES_EXIST", async () => {
+    const passwordHash = await hashPassword("correct-password-123");
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      id: "user-1",
+      email: "user@example.com",
+      passwordHash,
+    } as never);
+    vi.mocked(prisma.job.count).mockResolvedValue(2);
+
+    await expect(deleteAccount("user-1", "correct-password-123", "  USER@example.com ")).rejects.toMatchObject({
+      status: 409,
+      code: "ACTIVE_BATCHES_EXIST",
+    });
+    expect(prisma.user.delete).not.toHaveBeenCalled();
+  });
+
+  it("cleans up MinIO objects, deletes user row, clears refresh cookie, and returns 204 on success", async () => {
+    const passwordHash = await hashPassword("correct-password-123");
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      id: "user-1",
+      email: "user@example.com",
+      passwordHash,
+    } as never);
+    vi.mocked(prisma.job.count).mockResolvedValue(0);
+    vi.mocked(prisma.uploadSession.findMany).mockResolvedValue([
+      { objectKey: "batch-1/video.mp4", uploadId: "upload-1" },
+    ] as never);
+    vi.mocked(prisma.batch.findMany).mockResolvedValue([{ id: "batch-1" }, { id: "batch-2" }] as never);
+    vi.mocked(prisma.user.delete).mockResolvedValue({ id: "user-1" } as never);
+
+    const headers: Record<string, string> = {};
+    let statusCode = 0;
+    let ended = false;
+    const req = {
+      authUser: { id: "user-1", email: "user@example.com" },
+      body: { password: "correct-password-123", confirmEmail: "user@example.com" },
+    } as never;
+    const res = {
+      setHeader: (name: string, value: string) => {
+        headers[name] = value;
+      },
+      status: (code: number) => {
+        statusCode = code;
+        return res;
+      },
+      end: () => {
+        ended = true;
+      },
+    } as never;
+    const next = vi.fn();
+
+    await deleteAccountHandler(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(storage.abortMultipartUpload).toHaveBeenCalledWith("uploads", "batch-1/video.mp4", "upload-1");
+    expect(storage.deleteObject).toHaveBeenCalledWith("uploads", "batch-1/video.mp4");
+    expect(storage.deletePrefix).toHaveBeenCalledWith("uploads", "lists/user-1/");
+    expect(storage.deletePrefix).toHaveBeenCalledWith("uploads", "batch-1/");
+    expect(storage.deletePrefix).toHaveBeenCalledWith("results", "batch-1/");
+    expect(storage.deletePrefix).toHaveBeenCalledWith("uploads", "batch-2/");
+    expect(storage.deletePrefix).toHaveBeenCalledWith("results", "batch-2/");
+    expect(prisma.user.delete).toHaveBeenCalledWith({ where: { id: "user-1" } });
+    expect(headers["Set-Cookie"]).toContain("imgproc_refresh=;");
+    expect(headers["Set-Cookie"]).toContain("Max-Age=0");
+    expect(statusCode).toBe(204);
+    expect(ended).toBe(true);
   });
 });

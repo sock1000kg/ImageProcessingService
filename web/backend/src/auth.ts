@@ -4,6 +4,8 @@ import { promisify } from "node:util";
 import { config, isDemoUserEmail } from "./config";
 import { AppError, badRequest, conflict, unauthorized } from "./errors";
 import { prisma } from "./db/prisma";
+import { JobStatus } from "./generated/prisma/client";
+import { RESULTS_BUCKET, STORAGE_CONCURRENCY, UPLOADS_BUCKET, runWithConcurrency, storage } from "./storage";
 
 const scrypt = promisify(scryptCallback);
 const ACCESS_COOKIE = "imgproc_refresh";
@@ -189,6 +191,52 @@ export async function changePassword(userId: string, currentPassword: string, ne
       data: { revokedAt: new Date() },
     }),
   ]);
+}
+
+export async function deleteAccount(userId: string, password: string, confirmEmail: string): Promise<void> {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (user && isDemoUserEmail(user.email)) {
+    throw badRequest("This feature is not available on the demo account", "DEMO_ACCOUNT_RESTRICTED");
+  }
+  if (!user || !(await verifyPassword(password, user.passwordHash))) {
+    throw unauthorized("Password is incorrect", "INVALID_PASSWORD");
+  }
+  if (normalizeEmail(confirmEmail) !== normalizeEmail(user.email)) {
+    throw badRequest("Email does not match your account", "EMAIL_MISMATCH");
+  }
+
+  const activeJobs = await prisma.job.count({
+    where: {
+      batch: { userId },
+      status: { in: [JobStatus.QUEUED, JobStatus.PROCESSING] },
+    },
+  });
+  if (activeJobs > 0) {
+    throw conflict("Wait for active batches to finish before deleting your account", "ACTIVE_BATCHES_EXIST");
+  }
+
+  const [uploadSessions, batches] = await Promise.all([
+    prisma.uploadSession.findMany({ where: { userId }, select: { objectKey: true, uploadId: true } }),
+    prisma.batch.findMany({ where: { userId }, select: { id: true } }),
+  ]);
+
+  await runWithConcurrency(uploadSessions, STORAGE_CONCURRENCY, async (session) => {
+    await storage.abortMultipartUpload(UPLOADS_BUCKET, session.objectKey, session.uploadId).catch(() => {});
+    await storage.deleteObject(UPLOADS_BUCKET, session.objectKey).catch(() => {});
+  });
+
+  const prefixesToDelete: Array<{ bucket: string; prefix: string }> = [
+    { bucket: UPLOADS_BUCKET, prefix: `lists/${userId}/` },
+    ...batches.flatMap((batch) => [
+      { bucket: UPLOADS_BUCKET, prefix: `${batch.id}/` },
+      { bucket: RESULTS_BUCKET, prefix: `${batch.id}/` },
+    ]),
+  ];
+  await runWithConcurrency(prefixesToDelete, STORAGE_CONCURRENCY, async ({ bucket, prefix }) => {
+    await storage.deletePrefix(bucket, prefix);
+  });
+
+  await prisma.user.delete({ where: { id: userId } });
 }
 
 export async function issueRefreshToken(userId: string): Promise<string> {

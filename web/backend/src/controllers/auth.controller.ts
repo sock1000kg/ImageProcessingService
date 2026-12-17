@@ -5,6 +5,7 @@ import {
   changePassword,
   clearRefreshCookie,
   createAccessToken,
+  deleteAccount,
   issueRefreshToken,
   readRefreshCookie,
   registerUser,
@@ -28,6 +29,11 @@ const registerSchema = credentialsSchema.extend({
 const changePasswordSchema = z.object({
   currentPassword: credentialsSchema.shape.password,
   newPassword: credentialsSchema.shape.password,
+});
+
+const deleteAccountSchema = z.object({
+  password: credentialsSchema.shape.password,
+  confirmEmail: credentialsSchema.shape.email,
 });
 
 function publicUser(user: { id: string; email: string }) {
@@ -92,6 +98,17 @@ export async function changePasswordHandler(request: Request, response: Response
       throw badRequest("New password must be different", "PASSWORD_UNCHANGED");
     }
     await changePassword(request.authUser!.id, body.currentPassword, body.newPassword);
+    response.status(204).end();
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function deleteAccountHandler(request: Request, response: Response, next: NextFunction): Promise<void> {
+  try {
+    const body = deleteAccountSchema.parse(request.body);
+    await deleteAccount(request.authUser!.id, body.password, body.confirmEmail);
+    clearRefreshCookie(response);
     response.status(204).end();
   } catch (error) {
     next(error);

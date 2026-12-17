@@ -11,10 +11,14 @@ import { ThemeToggle } from "../src/components/ui/ThemeToggle";
 import { App } from "../src/App";
 import { useAuth } from "../src/context/AuthContext";
 
-vi.mock("../src/context/AuthContext", () => ({
-  AuthProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  useAuth: vi.fn(),
-}));
+vi.mock("../src/context/AuthContext", () => {
+  const useAuth = vi.fn();
+  return {
+    AuthProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+    useAuth,
+    useOptionalAuth: useAuth,
+  };
+});
 
 const mockSignIn = vi.fn().mockResolvedValue(undefined);
 const mockSignUp = vi.fn().mockResolvedValue(undefined);

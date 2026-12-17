@@ -263,7 +263,7 @@ describe("Error notices and toast behavior (Task 59)", () => {
       expect(screen.getByText("Protected Allow List")).toBeDefined();
     });
 
-    const deleteBtn = screen.getByRole("button", { name: /delete/i });
+    const deleteBtn = screen.getByRole("button", { name: "Delete Protected Allow List" });
     fireEvent.click(deleteBtn);
 
     const dialog = screen.getByRole("dialog");

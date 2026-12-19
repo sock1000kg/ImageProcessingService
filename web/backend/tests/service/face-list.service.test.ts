@@ -21,7 +21,7 @@ describe("Face List Real SQL Integration Tests (Task 49 & 50)", () => {
     await prisma.user.create({
       data: {
         id: userId,
-        email: `sqllist-${userId}@example.com`,
+        username: `sqllist-${userId}`,
         passwordHash: "hash-dummy",
       },
     });
@@ -75,8 +75,8 @@ describe("Face List Real SQL Integration Tests (Task 49 & 50)", () => {
 
     await prisma.user.createMany({
       data: [
-        { id: userId, email: `sqldelete-${userId}@example.com`, passwordHash: "dummy" },
-        { id: otherUserId, email: `sqldelete-${otherUserId}@example.com`, passwordHash: "dummy" },
+        { id: userId, username: `sqldelete-${userId}`, passwordHash: "dummy" },
+        { id: otherUserId, username: `sqldelete-${otherUserId}`, passwordHash: "dummy" },
       ],
     });
 
@@ -123,7 +123,7 @@ describe("Face List Real SQL Integration Tests (Task 49 & 50)", () => {
     await prisma.user.create({
       data: {
         id: userId,
-        email: `sqlnames-${userId}@example.com`,
+        username: `sqlnames-${userId}`,
         passwordHash: "hash-dummy",
       },
     });

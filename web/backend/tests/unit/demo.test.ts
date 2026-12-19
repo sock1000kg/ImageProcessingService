@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { config, configSchema, getPublicDemoCredentials, isDemoUserEmail } from "../../src/config";
+import { config, configSchema, getPublicDemoCredentials, isDemoUsername } from "../../src/config";
 import { changePasswordHandler } from "../../src/controllers/auth.controller";
 import { prisma } from "../../src/db/prisma";
 import { AppError } from "../../src/errors";
@@ -26,7 +26,7 @@ describe("Demo config & public credentials", () => {
     expect(
       getPublicDemoCredentials({
         PUBLIC_DEMO: false,
-        DEMO_USER_EMAIL: "demo@redactfunnel.local",
+        DEMO_USER_USERNAME: "demo",
         DEMO_USER_PASSWORD: "demo-password-123",
       }),
     ).toBeNull();
@@ -34,7 +34,7 @@ describe("Demo config & public credentials", () => {
     expect(
       getPublicDemoCredentials({
         PUBLIC_DEMO: true,
-        DEMO_USER_EMAIL: "demo@redactfunnel.local",
+        DEMO_USER_USERNAME: "demo",
         DEMO_USER_PASSWORD: undefined,
       }),
     ).toBeNull();
@@ -42,7 +42,7 @@ describe("Demo config & public credentials", () => {
     expect(
       getPublicDemoCredentials({
         PUBLIC_DEMO: true,
-        DEMO_USER_EMAIL: "demo@redactfunnel.local",
+        DEMO_USER_USERNAME: "demo",
         DEMO_USER_PASSWORD: "",
       }),
     ).toBeNull();
@@ -50,36 +50,48 @@ describe("Demo config & public credentials", () => {
     expect(
       getPublicDemoCredentials({
         PUBLIC_DEMO: true,
-        DEMO_USER_EMAIL: "demo@redactfunnel.local",
+        DEMO_USER_USERNAME: "demo",
         DEMO_USER_PASSWORD: "demo-password-123",
       }),
     ).toEqual({
-      email: "demo@redactfunnel.local",
+      username: "demo",
       password: "demo-password-123",
     });
   });
 
-  it("configSchema validates PUBLIC_DEMO, DEMO_USER_EMAIL, and DEMO_USER_PASSWORD", () => {
+  it("configSchema validates PUBLIC_DEMO, DEMO_USER_USERNAME, and DEMO_USER_PASSWORD", () => {
     const defaults = configSchema.parse({});
     expect(defaults.PUBLIC_DEMO).toBe(false);
-    expect(defaults.DEMO_USER_EMAIL).toBe("demo@redactfunnel.local");
+    expect(defaults.DEMO_USER_USERNAME).toBe("demo");
     expect(defaults.DEMO_USER_PASSWORD).toBeUndefined();
 
     const emptyStrings = configSchema.parse({
       PUBLIC_DEMO: "true",
-      DEMO_USER_EMAIL: "   ",
+      DEMO_USER_USERNAME: "   ",
       DEMO_USER_PASSWORD: "   ",
     });
     expect(emptyStrings.PUBLIC_DEMO).toBe(true);
-    expect(emptyStrings.DEMO_USER_EMAIL).toBe("demo@redactfunnel.local");
+    expect(emptyStrings.DEMO_USER_USERNAME).toBe("demo");
     expect(emptyStrings.DEMO_USER_PASSWORD).toBeUndefined();
 
     const normalized = configSchema.parse({
-      DEMO_USER_EMAIL: "  Demo@RedactFunnel.Local ",
+      DEMO_USER_USERNAME: "  Demo_User.1 ",
       DEMO_USER_PASSWORD: "valid-password-123",
     });
-    expect(normalized.DEMO_USER_EMAIL).toBe("demo@redactfunnel.local");
+    expect(normalized.DEMO_USER_USERNAME).toBe("demo_user.1");
     expect(normalized.DEMO_USER_PASSWORD).toBe("valid-password-123");
+
+    expect(() =>
+      configSchema.parse({
+        DEMO_USER_USERNAME: "ab",
+      }),
+    ).toThrow();
+
+    expect(() =>
+      configSchema.parse({
+        DEMO_USER_USERNAME: "demo@example.com",
+      }),
+    ).toThrow();
 
     expect(() =>
       configSchema.parse({
@@ -91,18 +103,18 @@ describe("Demo config & public credentials", () => {
 
 describe("GET /api/limits", () => {
   const originalPublicDemo = config.PUBLIC_DEMO;
-  const originalEmail = config.DEMO_USER_EMAIL;
+  const originalUsername = config.DEMO_USER_USERNAME;
   const originalPassword = config.DEMO_USER_PASSWORD;
 
   afterEach(() => {
     config.PUBLIC_DEMO = originalPublicDemo;
-    config.DEMO_USER_EMAIL = originalEmail;
+    config.DEMO_USER_USERNAME = originalUsername;
     config.DEMO_USER_PASSWORD = originalPassword;
   });
 
   it("returns Cache-Control: no-cache and includes demo field", async () => {
     config.PUBLIC_DEMO = true;
-    config.DEMO_USER_EMAIL = "demo@redactfunnel.local";
+    config.DEMO_USER_USERNAME = "demo";
     config.DEMO_USER_PASSWORD = "demo-password-123";
 
     const app = express();
@@ -117,7 +129,7 @@ describe("GET /api/limits", () => {
       expect(res.headers.get("cache-control")).toBe("no-cache");
       const json = (await res.json()) as Record<string, unknown>;
       expect(json.demo).toEqual({
-        email: "demo@redactfunnel.local",
+        username: "demo",
         password: "demo-password-123",
       });
 
@@ -139,13 +151,13 @@ describe("changePasswordHandler demo account guard", () => {
   it("rejects password changes from the demo user with 400 DEMO_ACCOUNT_RESTRICTED", async () => {
     vi.spyOn(prisma.user, "findUnique").mockResolvedValueOnce({
       id: "demo-id",
-      email: "  DEMO@redactfunnel.local ",
+      username: "  DEMO ",
       passwordHash: "hash",
     } as never);
     const next = vi.fn();
     await changePasswordHandler(
       {
-        authUser: { id: "demo-id", email: "  DEMO@redactfunnel.local " },
+        authUser: { id: "demo-id", username: "  DEMO " },
         body: { currentPassword: "old-password-123", newPassword: "new-password-123" },
       } as never,
       {} as never,
@@ -159,9 +171,9 @@ describe("changePasswordHandler demo account guard", () => {
     expect(err.code).toBe("DEMO_ACCOUNT_RESTRICTED");
   });
 
-  it("isDemoUserEmail compares normalized emails", () => {
-    expect(isDemoUserEmail("  Demo@RedactFunnel.Local ", "demo@redactfunnel.local")).toBe(true);
-    expect(isDemoUserEmail("other@redactfunnel.local", "demo@redactfunnel.local")).toBe(false);
+  it("isDemoUsername compares normalized usernames", () => {
+    expect(isDemoUsername("  DEMO ", "demo")).toBe(true);
+    expect(isDemoUsername("other", "demo")).toBe(false);
   });
 });
 
@@ -252,7 +264,7 @@ describe("demo.service", () => {
     storage.existing.add(`${UPLOADS_BUCKET}/batch-1/job-2/photo2.jpg`);
     storage.existing.add(`${RESULTS_BUCKET}/batch-1/job-2/result2.jpg`);
 
-    const sourceUser = { id: "src-user", email: "admin@example.com" };
+    const sourceUser = { id: "src-user", username: "admin" };
     const createdAt = new Date("2026-01-01T00:00:00.000Z");
     const updatedAt = new Date("2026-01-01T00:01:00.000Z");
 
@@ -340,11 +352,11 @@ describe("demo.service", () => {
     };
 
     const summary = await snapshotDemoFromUser(
-      { email: "Admin@Example.com" },
+      { username: "Admin" },
       {
         prisma: prismaMock as never,
         storage: storage as never,
-        config: { DEMO_USER_EMAIL: "demo@redactfunnel.local" },
+        config: { DEMO_USER_USERNAME: "demo" },
         randomUUID: () => "snap-new-1",
       },
     );
@@ -387,7 +399,7 @@ describe("demo.service", () => {
   it("seedDemoAccount is idempotent, handles missing manifest strict/non-strict, and restores manifest with remapped IDs", async () => {
     const storage = createMockStorage();
     const logs: string[] = [];
-    const demoUser = { id: "demo-user-id", email: "demo@redactfunnel.local", passwordHash: "hash" };
+    const demoUser = { id: "demo-user-id", username: "demo", passwordHash: "hash" };
 
     // 1. Idempotent when already seeded
     const txFaceListCreateMany = vi.fn();
@@ -411,7 +423,7 @@ describe("demo.service", () => {
       {
         prisma: prismaSeeded as never,
         storage: storage as never,
-        config: { DEMO_USER_EMAIL: "demo@redactfunnel.local", DEMO_USER_PASSWORD: "password123" },
+        config: { DEMO_USER_USERNAME: "demo", DEMO_USER_PASSWORD: "password123" },
         log: (m) => logs.push(m),
       },
     );
@@ -431,7 +443,7 @@ describe("demo.service", () => {
         {
           prisma: prismaEmpty as never,
           storage: storage as never,
-          config: { DEMO_USER_EMAIL: "demo@redactfunnel.local", DEMO_USER_PASSWORD: "password123" },
+          config: { DEMO_USER_USERNAME: "demo", DEMO_USER_PASSWORD: "password123" },
           log: (m) => logs.push(m),
         },
       ),
@@ -443,7 +455,7 @@ describe("demo.service", () => {
         {
           prisma: prismaEmpty as never,
           storage: storage as never,
-          config: { DEMO_USER_EMAIL: "demo@redactfunnel.local", DEMO_USER_PASSWORD: "password123" },
+          config: { DEMO_USER_USERNAME: "demo", DEMO_USER_PASSWORD: "password123" },
           log: (m) => logs.push(m),
         },
       ),
@@ -539,7 +551,7 @@ describe("demo.service", () => {
       {
         prisma: prismaEmpty as never,
         storage: storage as never,
-        config: { DEMO_USER_EMAIL: "demo@redactfunnel.local", DEMO_USER_PASSWORD: "password123" },
+        config: { DEMO_USER_USERNAME: "demo", DEMO_USER_PASSWORD: "password123" },
         randomUUID: nextUuid,
         log: (m) => logs.push(m),
       },
@@ -580,7 +592,7 @@ describe("demo.service", () => {
 
   it("seedDemoAccount({ force: true }) restores the manifest even when demo user already has batches/face lists", async () => {
     const storage = createMockStorage();
-    const demoUser = { id: "demo-user-id", email: "demo@redactfunnel.local", passwordHash: "hash" };
+    const demoUser = { id: "demo-user-id", username: "demo", passwordHash: "hash" };
     const manifest: DemoSnapshotManifest = {
       version: 1,
       snapshotId: "snap-force",
@@ -646,7 +658,7 @@ describe("demo.service", () => {
       {
         prisma: prismaMock as never,
         storage: storage as never,
-        config: { DEMO_USER_EMAIL: "demo@redactfunnel.local" },
+        config: { DEMO_USER_USERNAME: "demo" },
         randomUUID: nextUuid,
         log: vi.fn(),
       },
@@ -671,7 +683,7 @@ describe("demo.service", () => {
     const deps: DemoServiceDeps = {
       prisma: prismaMock as never,
       storage: storage as never,
-      config: { DEMO_USER_EMAIL: "demo@redactfunnel.local", DEMO_USER_PASSWORD: "new-password-123" },
+      config: { DEMO_USER_USERNAME: "demo", DEMO_USER_PASSWORD: "new-password-123" },
       log: vi.fn(),
     };
 
@@ -698,7 +710,7 @@ describe("demo.service", () => {
     };
     await storage.putObject(UPLOADS_BUCKET, DEMO_SEED_MANIFEST_KEY, JSON.stringify(manifest));
 
-    const demoUser = { id: "demo-user-id", email: "demo@redactfunnel.local", passwordHash: "old-hash" };
+    const demoUser = { id: "demo-user-id", username: "demo", passwordHash: "old-hash" };
     const deletedModels: string[] = [];
     const updatedUsers: Array<{ id: string; passwordHash: string }> = [];
 
@@ -750,7 +762,7 @@ describe("demo.service", () => {
     const deps: DemoServiceDeps = {
       prisma: prismaMock as never,
       storage: storage as never,
-      config: { DEMO_USER_EMAIL: "demo@redactfunnel.local", DEMO_USER_PASSWORD: "new-password-123" },
+      config: { DEMO_USER_USERNAME: "demo", DEMO_USER_PASSWORD: "new-password-123" },
       hashPassword: vi.fn(async (pw: string) => `hashed:${pw}`),
       log: vi.fn(),
     };
@@ -828,7 +840,7 @@ describe("demo.service", () => {
     storage.existing.add(`${RESULTS_BUCKET}/demo-seed/snap-1/batches/golden-batch/golden-job/result.jpg`);
     await storage.putObject(UPLOADS_BUCKET, DEMO_SEED_MANIFEST_KEY, JSON.stringify(manifest));
 
-    const demoUser = { id: "demo-user-id", email: "demo@redactfunnel.local", passwordHash: "old-hash" };
+    const demoUser = { id: "demo-user-id", username: "demo", passwordHash: "old-hash" };
     const uploadSessionDeleteMany = vi.fn(async () => {});
     const batchDeleteMany = vi.fn(async () => {});
     const faceListDeleteMany = vi.fn(async () => {});
@@ -881,7 +893,7 @@ describe("demo.service", () => {
       {
         prisma: prismaMock as never,
         storage: storage as never,
-        config: { DEMO_USER_EMAIL: "demo@redactfunnel.local" },
+        config: { DEMO_USER_USERNAME: "demo" },
         randomUUID: nextUuid,
         log: (m) => logs.push(m),
       },

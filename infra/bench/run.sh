@@ -584,7 +584,7 @@ fi
 # cluster's registration key (secret imgproc-web-auth) and a password derived from it, so no credentials are stored.
 API_TOKEN=""
 API_TOKEN_AT=0
-BENCH_EMAIL="bench@imgproc.local"
+BENCH_USERNAME="bench"
 api_login() {
   local key pass resp
   key="$("${KUBECTL[@]}" get secret imgproc-web-auth -o jsonpath='{.data.registerKey}' 2>/dev/null | base64 -d)" || key=""
@@ -597,9 +597,9 @@ api_login() {
   local attempt
   for attempt in 1 2 3 4; do
     resp="$(curl -fsS -X POST "$API_URL/api/auth/login" -H 'Content-Type: application/json' \
-      -d "{\"email\":\"$BENCH_EMAIL\",\"password\":\"$pass\"}" 2>/dev/null)" ||
+      -d "{\"username\":\"$BENCH_USERNAME\",\"password\":\"$pass\"}" 2>/dev/null)" ||
       resp="$(curl -fsS -X POST "$API_URL/api/auth/register" -H 'Content-Type: application/json' \
-        -d "{\"email\":\"$BENCH_EMAIL\",\"password\":\"$pass\",\"registerKey\":\"$key\"}" 2>/dev/null)" && break
+        -d "{\"username\":\"$BENCH_USERNAME\",\"password\":\"$pass\",\"registerKey\":\"$key\"}" 2>/dev/null)" && break
     resp=""
     [ "$attempt" -lt 4 ] && { echo "Web API login refused (attempt $attempt), retrying in 30 s..." >&2; sleep 30; }
   done

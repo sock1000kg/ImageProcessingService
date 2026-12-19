@@ -18,7 +18,7 @@ import { config } from "../../src/config";
 // Protected routes check auth before validating params, so these HTTP tests send a valid token.
 function authHeaders(): Record<string, string> {
   config.JWT_SECRET = "test-secret-with-at-least-32-characters";
-  return { Authorization: `Bearer ${createAccessToken({ id: "user-1", email: "user@example.com" })}` };
+  return { Authorization: `Bearer ${createAccessToken({ id: "user-1", username: "user1" })}` };
 }
 
 describe("DTO Validation and Schemas (Task 26)", () => {

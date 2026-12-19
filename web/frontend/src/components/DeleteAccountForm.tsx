@@ -6,19 +6,19 @@ import { MessageHandler } from "../types";
 export function DeleteAccountForm({ onMessage }: { onMessage?: MessageHandler }) {
   const auth = useOptionalAuth();
   const user = auth?.user ?? null;
-  const [confirmEmail, setConfirmEmail] = useState("");
+  const [confirmUsername, setConfirmUsername] = useState("");
   const [password, setPassword] = useState("");
   const [deleting, setDeleting] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (user?.email && confirmEmail.trim().toLowerCase() !== user.email.toLowerCase()) {
-      onMessage?.("Email does not match your account", { variant: "error" });
+    if (user?.username && confirmUsername.trim().toLowerCase() !== user.username.toLowerCase()) {
+      onMessage?.("Username does not match your account", { variant: "error" });
       return;
     }
     setDeleting(true);
     try {
-      await deleteAccount(password, confirmEmail);
+      await deleteAccount(password, confirmUsername);
       await auth?.signOut().catch(() => undefined);
     } catch (error) {
       onMessage?.(error instanceof Error ? error.message : "Could not delete account", { variant: "error" });
@@ -34,16 +34,16 @@ export function DeleteAccountForm({ onMessage }: { onMessage?: MessageHandler })
         Permanently delete your account, all batches, results, and saved allow lists. This cannot be undone.
       </p>
       <div className="batch-name-group">
-        <label htmlFor="delete-account-email" className="mini-label">
-          Confirm your email
+        <label htmlFor="delete-account-username" className="mini-label">
+          Confirm your username
         </label>
         <input
-          id="delete-account-email"
-          type="email"
+          id="delete-account-username"
+          type="text"
           className="text-input space-above-1"
-          placeholder={user?.email ?? "you@example.com"}
-          value={confirmEmail}
-          onChange={(e) => setConfirmEmail(e.target.value)}
+          placeholder={user?.username ?? "your-username"}
+          value={confirmUsername}
+          onChange={(e) => setConfirmUsername(e.target.value)}
           disabled={deleting}
           required
         />

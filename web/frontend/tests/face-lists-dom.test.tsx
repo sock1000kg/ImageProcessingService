@@ -387,7 +387,7 @@ describe("Face Lists Frontend DOM Tests (Task 39)", () => {
       expect(screen.getByRole("heading", { name: /create.*allow list/i })).toBeDefined();
 
       // Name input
-      const nameInput = screen.getByRole("textbox", { name: /name/i });
+      const nameInput = screen.getByRole("textbox", { name: /^name$/i });
       fireEvent.change(nameInput, { target: { value: "Colleagues" } });
 
       // Add face files via file picker

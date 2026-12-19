@@ -53,14 +53,14 @@ class MockResponse extends Writable {
 class MockRequest extends EventEmitter {
   params: Record<string, string>;
   query: Record<string, string>;
-  authUser?: { id: string; email: string };
+  authUser?: { id: string; username: string };
   destroyed = false;
 
   constructor(
     options: {
       params?: Record<string, string>;
       query?: Record<string, string>;
-      authUser?: { id: string; email: string };
+      authUser?: { id: string; username: string };
     } = {},
   ) {
     super();
@@ -120,7 +120,7 @@ describe("Batch Zip Download Unit Tests (Task 37)", () => {
     });
 
     it("rejects a normal access token passed as a download token", () => {
-      const accessToken = createAccessToken({ id: userId, email: "user@example.com" });
+      const accessToken = createAccessToken({ id: userId, username: "user1" });
       expect(() => verifyBatchDownloadToken(accessToken, batchId)).toThrowError(
         expect.objectContaining({
           status: 401,
@@ -185,7 +185,7 @@ describe("Batch Zip Download Unit Tests (Task 37)", () => {
 
       const req = new MockRequest({
         params: { id: batchId },
-        authUser: { id: userId, email: "user@example.com" },
+        authUser: { id: userId, username: "user1" },
       });
       const res = new MockResponse();
       const next = vi.fn();
@@ -202,7 +202,7 @@ describe("Batch Zip Download Unit Tests (Task 37)", () => {
 
       const req = new MockRequest({
         params: { id: batchId },
-        authUser: { id: otherUserId, email: "other@example.com" },
+        authUser: { id: otherUserId, username: "other" },
       });
       const res = new MockResponse();
       const next = vi.fn();

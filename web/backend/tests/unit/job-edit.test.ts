@@ -653,7 +653,7 @@ describe("Job Edit Unit Tests (Task 91)", () => {
 
       const req = {
         params: { id: jobId },
-        authUser: { id: userId, email: "user@example.com" },
+        authUser: { id: userId, username: "user1" },
         body: {
           redactIndices: [0],
           addedBoxes: [{ box: [100, 200, 300, 400] }],
@@ -688,7 +688,7 @@ describe("Job Edit Unit Tests (Task 91)", () => {
     it("rejects bad box coordinates (x1 >= x2) with validation error in controller", async () => {
       const req = {
         params: { id: jobId },
-        authUser: { id: userId, email: "user@example.com" },
+        authUser: { id: userId, username: "user1" },
         body: {
           redactIndices: [0],
           addedBoxes: [{ box: [300, 200, 100, 400] }], // x1 > x2 is invalid!

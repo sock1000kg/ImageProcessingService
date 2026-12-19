@@ -52,7 +52,7 @@ describe("LoginPage demo panel", () => {
     expect(screen.queryByRole("complementary", { name: "Demo credentials" })).toBeNull();
   });
 
-  it("renders demo credentials and fills email, password, and focuses password on click", async () => {
+  it("renders demo credentials and fills username, password, and focuses password on click", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
@@ -63,7 +63,7 @@ describe("LoginPage demo panel", () => {
           videoUploadMaxBytes: 209715200,
           batchMaxFiles: 500,
           demo: {
-            email: "demo@redactfunnel.local",
+            username: "demo",
             password: "demo-password-123",
           },
         }),
@@ -77,15 +77,15 @@ describe("LoginPage demo panel", () => {
     );
 
     const aside = await screen.findByRole("complementary", { name: "Demo credentials" });
-    expect(aside.textContent).toContain("demo@redactfunnel.local");
+    expect(aside.textContent).toContain("user: demo");
     expect(aside.textContent).toContain("demo-password-123");
 
     const fillButton = screen.getByRole("button", { name: "Fill in the form for me" });
     fireEvent.click(fillButton);
 
-    const emailInput = screen.getByLabelText("Email") as HTMLInputElement;
+    const usernameInput = screen.getByLabelText("Username") as HTMLInputElement;
     const passwordInput = screen.getByLabelText("Password") as HTMLInputElement;
-    expect(emailInput.value).toBe("demo@redactfunnel.local");
+    expect(usernameInput.value).toBe("demo");
     expect(passwordInput.value).toBe("demo-password-123");
     expect(document.activeElement).toBe(passwordInput);
   });

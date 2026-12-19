@@ -47,21 +47,21 @@ import {
   createAccessToken,
   deleteAccount,
   hashPassword,
-  normalizeEmail,
+  normalizeUsername,
   registerUser,
   rotateRefreshToken,
   verifyAccessToken,
   verifyPassword,
 } from "../../src/auth";
-import { deleteAccountHandler } from "../../src/controllers/auth.controller";
+import { deleteAccountHandler, loginHandler, registerHandler } from "../../src/controllers/auth.controller";
 
 describe("Authentication primitives", () => {
   beforeEach(() => {
     config.JWT_SECRET = "test-secret-with-at-least-32-characters";
   });
 
-  it("normalizes email consistently", () => {
-    expect(normalizeEmail("  User@Example.COM ")).toBe("user@example.com");
+  it("normalizes username consistently", () => {
+    expect(normalizeUsername("  Alice_1.Doe ")).toBe("alice_1.doe");
   });
 
   it("hashes and verifies passwords without storing the original value", async () => {
@@ -72,13 +72,73 @@ describe("Authentication primitives", () => {
   });
 
   it("signs and verifies an access token", () => {
-    const user = { id: "user-1", email: "user@example.com" };
+    const user = { id: "user-1", username: "alice" };
     expect(verifyAccessToken(createAccessToken(user))).toEqual(user);
   });
 
   it("rejects a tampered access token", () => {
-    const token = createAccessToken({ id: "user-1", email: "user@example.com" });
+    const token = createAccessToken({ id: "user-1", username: "alice" });
     expect(() => verifyAccessToken(`${token}tampered`)).toThrow("Invalid access token");
+  });
+});
+
+describe("Username validation", () => {
+  beforeEach(() => {
+    config.JWT_SECRET = "test-secret-with-at-least-32-characters";
+    config.REGISTER_KEY = "team-key";
+    vi.clearAllMocks();
+  });
+
+  it.each(["ab", "user@example.com", "has space", "bad!char"])(
+    "rejects invalid username %s on register and login",
+    async (badUsername) => {
+      const nextReg = vi.fn();
+      await registerHandler(
+        { body: { username: badUsername, password: "password123", registerKey: "team-key" } } as never,
+        {} as never,
+        nextReg,
+      );
+      expect(nextReg).toHaveBeenCalledTimes(1);
+      expect(nextReg.mock.calls[0][0].name).toBe("ZodError");
+
+      const nextLogin = vi.fn();
+      await loginHandler({ body: { username: badUsername, password: "password123" } } as never, {} as never, nextLogin);
+      expect(nextLogin).toHaveBeenCalledTimes(1);
+      expect(nextLogin.mock.calls[0][0].name).toBe("ZodError");
+    },
+  );
+
+  it.each(["demo", "alice_1", "john.doe", "my-user"])("accepts valid username %s on register", async (goodUsername) => {
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.user.create).mockResolvedValue({
+      id: "user-1",
+      username: goodUsername,
+    } as never);
+    vi.mocked(prisma.refreshToken.create).mockResolvedValue({} as never);
+
+    let statusCode = 0;
+    let payload: unknown;
+    const res = {
+      setHeader: vi.fn(),
+      status: (code: number) => {
+        statusCode = code;
+        return res;
+      },
+      json: (body: unknown) => {
+        payload = body;
+        return res;
+      },
+    } as never;
+    const next = vi.fn();
+
+    await registerHandler(
+      { body: { username: goodUsername, password: "password123", registerKey: "team-key" } } as never,
+      res,
+      next,
+    );
+    expect(next).not.toHaveBeenCalled();
+    expect(statusCode).toBe(201);
+    expect((payload as { user: { username: string } }).user.username).toBe(goodUsername);
   });
 });
 
@@ -95,7 +155,7 @@ describe("Refresh rotation and registration races", () => {
       userId: "user-1",
       revokedAt: null,
       expiresAt: new Date(Date.now() + 60_000),
-      user: { id: "user-1", email: "user@example.com" },
+      user: { id: "user-1", username: "alice" },
     };
     vi.mocked(prisma.refreshToken.findUnique).mockResolvedValue(stored as never);
     // The first revoke updates the row; the second finds it already revoked.
@@ -107,24 +167,24 @@ describe("Refresh rotation and registration races", () => {
     expect(prisma.refreshToken.create).toHaveBeenCalledTimes(1);
   });
 
-  it("returns 409 when a concurrent registration wins the unique email insert", async () => {
+  it("returns 409 when a concurrent registration wins the unique username insert", async () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
     vi.mocked(prisma.user.create).mockRejectedValue(Object.assign(new Error("unique"), { code: "P2002" }));
-    await expect(registerUser("a@example.com", "password123", "team-key")).rejects.toMatchObject({
+    await expect(registerUser("alice", "password123", "team-key")).rejects.toMatchObject({
       status: 409,
       code: "REGISTRATION_CONFLICT",
     });
   });
 
   it("rejects a wrong registration key", async () => {
-    await expect(registerUser("a@example.com", "password123", "nope")).rejects.toMatchObject({ status: 401 });
+    await expect(registerUser("alice", "password123", "nope")).rejects.toMatchObject({ status: 401 });
     expect(prisma.user.create).not.toHaveBeenCalled();
   });
 
   it("rejects changePassword for the configured demo user with 400 DEMO_ACCOUNT_RESTRICTED", async () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       id: "demo-id",
-      email: "demo@redactfunnel.local",
+      username: "demo",
       passwordHash: "unused",
     } as never);
     await expect(changePassword("demo-id", "old-password-123", "new-password-123")).rejects.toMatchObject({
@@ -142,11 +202,11 @@ describe("Account deletion", () => {
   it("rejects demo account deletion with 400 DEMO_ACCOUNT_RESTRICTED", async () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       id: "demo-id",
-      email: "demo@redactfunnel.local",
+      username: "demo",
       passwordHash: "unused",
     } as never);
 
-    await expect(deleteAccount("demo-id", "password123", "demo@redactfunnel.local")).rejects.toMatchObject({
+    await expect(deleteAccount("demo-id", "password123", "demo")).rejects.toMatchObject({
       status: 400,
       code: "DEMO_ACCOUNT_RESTRICTED",
     });
@@ -157,28 +217,28 @@ describe("Account deletion", () => {
     const passwordHash = await hashPassword("correct-password-123");
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       id: "user-1",
-      email: "user@example.com",
+      username: "alice",
       passwordHash,
     } as never);
 
-    await expect(deleteAccount("user-1", "wrong-password-123", "user@example.com")).rejects.toMatchObject({
+    await expect(deleteAccount("user-1", "wrong-password-123", "alice")).rejects.toMatchObject({
       status: 401,
       code: "INVALID_PASSWORD",
     });
     expect(prisma.user.delete).not.toHaveBeenCalled();
   });
 
-  it("rejects mismatched confirmEmail with 400 EMAIL_MISMATCH", async () => {
+  it("rejects mismatched confirmUsername with 400 USERNAME_MISMATCH", async () => {
     const passwordHash = await hashPassword("correct-password-123");
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       id: "user-1",
-      email: "user@example.com",
+      username: "alice",
       passwordHash,
     } as never);
 
-    await expect(deleteAccount("user-1", "correct-password-123", "other@example.com")).rejects.toMatchObject({
+    await expect(deleteAccount("user-1", "correct-password-123", "bob")).rejects.toMatchObject({
       status: 400,
-      code: "EMAIL_MISMATCH",
+      code: "USERNAME_MISMATCH",
     });
     expect(prisma.user.delete).not.toHaveBeenCalled();
   });
@@ -187,12 +247,12 @@ describe("Account deletion", () => {
     const passwordHash = await hashPassword("correct-password-123");
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       id: "user-1",
-      email: "user@example.com",
+      username: "alice",
       passwordHash,
     } as never);
     vi.mocked(prisma.job.count).mockResolvedValue(2);
 
-    await expect(deleteAccount("user-1", "correct-password-123", "  USER@example.com ")).rejects.toMatchObject({
+    await expect(deleteAccount("user-1", "correct-password-123", "  ALICE ")).rejects.toMatchObject({
       status: 409,
       code: "ACTIVE_BATCHES_EXIST",
     });
@@ -203,7 +263,7 @@ describe("Account deletion", () => {
     const passwordHash = await hashPassword("correct-password-123");
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       id: "user-1",
-      email: "user@example.com",
+      username: "alice",
       passwordHash,
     } as never);
     vi.mocked(prisma.job.count).mockResolvedValue(0);
@@ -217,8 +277,8 @@ describe("Account deletion", () => {
     let statusCode = 0;
     let ended = false;
     const req = {
-      authUser: { id: "user-1", email: "user@example.com" },
-      body: { password: "correct-password-123", confirmEmail: "user@example.com" },
+      authUser: { id: "user-1", username: "alice" },
+      body: { password: "correct-password-123", confirmUsername: "alice" },
     } as never;
     const res = {
       setHeader: (name: string, value: string) => {

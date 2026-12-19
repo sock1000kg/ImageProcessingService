@@ -28,12 +28,12 @@ async function parseResponse<T>(response: Response): Promise<T> {
   return data;
 }
 
-export async function login(email: string, password: string): Promise<User> {
+export async function login(username: string, password: string): Promise<User> {
   const response = await fetch("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ username, password }),
   });
   const data = await parseResponse<{ user: User; accessToken: string }>(response);
   setAccessToken(data.accessToken);
@@ -41,12 +41,12 @@ export async function login(email: string, password: string): Promise<User> {
   return data.user;
 }
 
-export async function register(email: string, password: string, registerKey: string): Promise<User> {
+export async function register(username: string, password: string, registerKey: string): Promise<User> {
   const response = await fetch("/api/auth/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
-    body: JSON.stringify({ email, password, registerKey }),
+    body: JSON.stringify({ username, password, registerKey }),
   });
   const data = await parseResponse<{ user: User; accessToken: string }>(response);
   setAccessToken(data.accessToken);
@@ -113,7 +113,7 @@ export async function changePassword(currentPassword: string, newPassword: strin
   );
 }
 
-export async function deleteAccount(password: string, confirmEmail: string): Promise<void> {
-  await authedAuthRequest("/api/auth/me", "DELETE", { password, confirmEmail }, "Could not delete account");
+export async function deleteAccount(password: string, confirmUsername: string): Promise<void> {
+  await authedAuthRequest("/api/auth/me", "DELETE", { password, confirmUsername }, "Could not delete account");
   setAccessToken(null);
 }

@@ -5,6 +5,16 @@ import "dotenv/config";
 
 import { z } from "zod";
 
+export const USERNAME_REGEX = /^[a-z0-9._-]+$/;
+
+export const usernameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3, "Username must be at least 3 characters")
+  .max(64, "Username must be at most 64 characters")
+  .regex(USERNAME_REGEX, "Username may only contain letters, numbers, dots, hyphens, and underscores");
+
 export const configSchema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.string().min(1).default("postgresql://imgproc:CHANGE_ME_imgproc_local@localhost:5432/imgproc"),
@@ -87,9 +97,9 @@ export const configSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((value) => value === "true"),
-  DEMO_USER_EMAIL: z.preprocess(
+  DEMO_USER_USERNAME: z.preprocess(
     (val) => (typeof val === "string" && val.trim() === "" ? undefined : val),
-    z.string().trim().toLowerCase().email().default("demo@redactfunnel.local"),
+    usernameSchema.default("demo"),
   ),
   DEMO_USER_PASSWORD: z.preprocess(
     (val) => (typeof val === "string" && val.trim() === "" ? undefined : val),
@@ -118,7 +128,7 @@ export function uploadLimitLabel(bytes: number = config.IMAGE_UPLOAD_MAX_BYTES):
 }
 
 export interface PublicDemoCredentials {
-  email: string;
+  username: string;
   password: string;
 }
 
@@ -127,13 +137,13 @@ export interface PublicDemoCredentials {
  * Accepts an optional env-like object so unit tests can verify all gate combinations without reloading the module.
  */
 export function getPublicDemoCredentials(
-  env: { PUBLIC_DEMO: boolean; DEMO_USER_EMAIL: string; DEMO_USER_PASSWORD?: string } = config,
+  env: { PUBLIC_DEMO: boolean; DEMO_USER_USERNAME: string; DEMO_USER_PASSWORD?: string } = config,
 ): PublicDemoCredentials | null {
   if (!env.PUBLIC_DEMO || !env.DEMO_USER_PASSWORD) return null;
-  return { email: env.DEMO_USER_EMAIL, password: env.DEMO_USER_PASSWORD };
+  return { username: env.DEMO_USER_USERNAME, password: env.DEMO_USER_PASSWORD };
 }
 
-/** Returns true when the given email matches the configured demo account email. */
-export function isDemoUserEmail(email: string, demoUserEmail: string = config.DEMO_USER_EMAIL): boolean {
-  return email.trim().toLowerCase() === demoUserEmail.trim().toLowerCase();
+/** Returns true when the given username matches the configured demo account username. */
+export function isDemoUsername(username: string, demoUsername: string = config.DEMO_USER_USERNAME): boolean {
+  return username.trim().toLowerCase() === demoUsername.trim().toLowerCase();
 }

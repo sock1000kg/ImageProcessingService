@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { JobStatus, Prisma } from "../generated/prisma/client";
-import { hashPassword, normalizeEmail } from "../auth";
+import { hashPassword, normalizeUsername } from "../auth";
 import { config } from "../config";
 import { prisma } from "../db/prisma";
 import { RESULTS_BUCKET, STORAGE_CONCURRENCY, UPLOADS_BUCKET, runWithConcurrency, storage } from "../storage";
@@ -29,7 +29,7 @@ export interface DemoServiceDeps {
   prisma?: typeof prisma;
   storage?: typeof storage;
   config?: {
-    DEMO_USER_EMAIL: string;
+    DEMO_USER_USERNAME: string;
     DEMO_USER_PASSWORD?: string;
   };
   hashPassword?: typeof hashPassword;
@@ -53,8 +53,8 @@ function resolveDeps(deps?: DemoServiceDeps) {
  */
 export async function ensureDemoUser(deps?: DemoServiceDeps) {
   const d = resolveDeps(deps);
-  const email = normalizeEmail(d.config.DEMO_USER_EMAIL);
-  const existing = await d.prisma.user.findUnique({ where: { email } });
+  const username = normalizeUsername(d.config.DEMO_USER_USERNAME);
+  const existing = await d.prisma.user.findUnique({ where: { username } });
   if (existing) {
     d.log("Demo user already exists");
     return existing;
@@ -64,7 +64,7 @@ export async function ensureDemoUser(deps?: DemoServiceDeps) {
   }
   const passwordHash = await d.hashPassword(d.config.DEMO_USER_PASSWORD);
   const user = await d.prisma.user.create({
-    data: { email, passwordHash },
+    data: { username, passwordHash },
   });
   d.log("Demo user created");
   return user;
@@ -76,14 +76,14 @@ export async function ensureDemoUser(deps?: DemoServiceDeps) {
  * then removes the previous snapshot prefix.
  */
 export async function snapshotDemoFromUser(
-  options: { email: string; batchIds?: string[] },
+  options: { username: string; batchIds?: string[] },
   deps?: DemoServiceDeps,
 ): Promise<{ faceLists: number; batches: number; jobs: number; objectsCopied: number }> {
   const d = resolveDeps(deps);
-  const sourceEmail = normalizeEmail(options.email);
-  const sourceUser = await d.prisma.user.findUnique({ where: { email: sourceEmail } });
+  const sourceUsername = normalizeUsername(options.username);
+  const sourceUser = await d.prisma.user.findUnique({ where: { username: sourceUsername } });
   if (!sourceUser) {
-    throw new Error(`Source user not found: ${sourceEmail}`);
+    throw new Error(`Source user not found: ${sourceUsername}`);
   }
 
   const [faceLists, batches, previousManifest] = await Promise.all([
@@ -418,8 +418,8 @@ export async function resetDemoAccount(options?: { strict?: boolean }, deps?: De
     throw new Error("Demo snapshot manifest not found at uploads/demo-seed/manifest.json");
   }
 
-  const email = normalizeEmail(d.config.DEMO_USER_EMAIL);
-  const demoUser = await d.prisma.user.findUnique({ where: { email } });
+  const username = normalizeUsername(d.config.DEMO_USER_USERNAME);
+  const demoUser = await d.prisma.user.findUnique({ where: { username } });
 
   if (!demoUser) {
     await seedDemoAccount({ strict, preloadedManifest: manifest }, d);

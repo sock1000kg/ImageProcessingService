@@ -5,7 +5,7 @@ import { verifyAccessToken } from "../auth";
 declare global {
   namespace Express {
     interface Request {
-      authUser?: { id: string; email: string };
+      authUser?: { id: string; username: string };
     }
   }
 }

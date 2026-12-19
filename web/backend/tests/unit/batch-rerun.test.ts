@@ -562,7 +562,7 @@ describe("Batch Rerun Unit Tests (Task 38)", () => {
         name: "Custom Rerun Name",
       },
       files: {},
-      authUser: { id: userId, email: "user@example.com" },
+      authUser: { id: userId, username: "user1" },
     };
 
     let statusCode = 0;

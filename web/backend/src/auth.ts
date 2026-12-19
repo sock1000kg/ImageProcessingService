@@ -1,7 +1,7 @@
 import jwt from "jsonwebtoken";
 import { createHash, randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { config, isDemoUserEmail } from "./config";
+import { config, isDemoUsername } from "./config";
 import { AppError, badRequest, conflict, unauthorized } from "./errors";
 import { prisma } from "./db/prisma";
 import { JobStatus } from "./generated/prisma/client";
@@ -10,7 +10,7 @@ import { RESULTS_BUCKET, STORAGE_CONCURRENCY, UPLOADS_BUCKET, runWithConcurrency
 const scrypt = promisify(scryptCallback);
 const ACCESS_COOKIE = "imgproc_refresh";
 
-export type AuthUser = { id: string; email: string };
+export type AuthUser = { id: string; username: string };
 export type AuthRequestUser = AuthUser;
 
 function requireJwtSecret(): string {
@@ -27,8 +27,8 @@ function sameSecret(given: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-export function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
+export function normalizeUsername(username: string): string {
+  return username.trim().toLowerCase();
 }
 
 export async function hashPassword(password: string): Promise<string> {
@@ -72,15 +72,15 @@ export function verifyJwt<T extends Record<string, unknown>>(
 
 export function createAccessToken(user: AuthUser): string {
   const now = Math.floor(Date.now() / 1000);
-  return signJwt({ sub: user.id, email: user.email, iat: now, exp: now + config.JWT_ACCESS_TTL });
+  return signJwt({ sub: user.id, username: user.username, iat: now, exp: now + config.JWT_ACCESS_TTL });
 }
 
 export function verifyAccessToken(token: string): AuthUser {
-  const payload = verifyJwt<{ sub?: unknown; email?: unknown }>(token, "Invalid access token", "INVALID_TOKEN");
-  if (typeof payload.sub !== "string" || typeof payload.email !== "string") {
+  const payload = verifyJwt<{ sub?: unknown; username?: unknown }>(token, "Invalid access token", "INVALID_TOKEN");
+  if (typeof payload.sub !== "string" || typeof payload.username !== "string") {
     throw unauthorized("Access token expired or invalid", "INVALID_TOKEN");
   }
-  return { id: payload.sub, email: payload.email };
+  return { id: payload.sub, username: payload.username };
 }
 
 /**
@@ -146,38 +146,38 @@ export function readRefreshCookie(cookieHeader: string | undefined): string | nu
   return cookie ? decodeURIComponent(cookie.slice(ACCESS_COOKIE.length + 1)) : null;
 }
 
-export async function registerUser(emailInput: string, password: string, registerKey: string): Promise<AuthUser> {
+export async function registerUser(usernameInput: string, password: string, registerKey: string): Promise<AuthUser> {
   if (!config.REGISTER_KEY) throw badRequest("Registration is disabled", "REGISTRATION_DISABLED");
   if (!sameSecret(registerKey, config.REGISTER_KEY))
     throw unauthorized("Invalid registration key", "INVALID_REGISTER_KEY");
-  const email = normalizeEmail(emailInput);
-  const existing = await prisma.user.findUnique({ where: { email } });
+  const username = normalizeUsername(usernameInput);
+  const existing = await prisma.user.findUnique({ where: { username } });
   if (existing) throw conflict("Unable to create account", "REGISTRATION_CONFLICT");
   const passwordHash = await hashPassword(password);
   try {
-    const user = await prisma.user.create({ data: { email, passwordHash } });
-    return { id: user.id, email: user.email };
+    const user = await prisma.user.create({ data: { username, passwordHash } });
+    return { id: user.id, username: user.username };
   } catch (error) {
-    // Unique violation: another request registered the same email between the check and the insert.
+    // Unique violation: another request registered the same username between the check and the insert.
     if ((error as { code?: unknown }).code === "P2002")
       throw conflict("Unable to create account", "REGISTRATION_CONFLICT");
     throw error;
   }
 }
 
-export async function authenticateUser(emailInput: string, password: string): Promise<AuthUser> {
-  const email = normalizeEmail(emailInput);
-  const user = await prisma.user.findUnique({ where: { email } });
+export async function authenticateUser(usernameInput: string, password: string): Promise<AuthUser> {
+  const username = normalizeUsername(usernameInput);
+  const user = await prisma.user.findUnique({ where: { username } });
   if (!user || !(await verifyPassword(password, user.passwordHash))) {
-    throw unauthorized("Invalid email or password", "INVALID_CREDENTIALS");
+    throw unauthorized("Invalid username or password", "INVALID_CREDENTIALS");
   }
 
-  return { id: user.id, email: user.email };
+  return { id: user.id, username: user.username };
 }
 
 export async function changePassword(userId: string, currentPassword: string, nextPassword: string): Promise<void> {
   const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (user && isDemoUserEmail(user.email)) {
+  if (user && isDemoUsername(user.username)) {
     throw badRequest("This feature is not available on the demo account", "DEMO_ACCOUNT_RESTRICTED");
   }
   if (!user || !(await verifyPassword(currentPassword, user.passwordHash))) {
@@ -193,16 +193,16 @@ export async function changePassword(userId: string, currentPassword: string, ne
   ]);
 }
 
-export async function deleteAccount(userId: string, password: string, confirmEmail: string): Promise<void> {
+export async function deleteAccount(userId: string, password: string, confirmUsername: string): Promise<void> {
   const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (user && isDemoUserEmail(user.email)) {
+  if (user && isDemoUsername(user.username)) {
     throw badRequest("This feature is not available on the demo account", "DEMO_ACCOUNT_RESTRICTED");
   }
   if (!user || !(await verifyPassword(password, user.passwordHash))) {
     throw unauthorized("Password is incorrect", "INVALID_PASSWORD");
   }
-  if (normalizeEmail(confirmEmail) !== normalizeEmail(user.email)) {
-    throw badRequest("Email does not match your account", "EMAIL_MISMATCH");
+  if (normalizeUsername(confirmUsername) !== normalizeUsername(user.username)) {
+    throw badRequest("Username does not match your account", "USERNAME_MISMATCH");
   }
 
   const activeJobs = await prisma.job.count({
@@ -267,7 +267,7 @@ export async function rotateRefreshToken(token: string): Promise<{ user: AuthUse
     throw unauthorized("Refresh token expired or invalid", "INVALID_REFRESH_TOKEN");
   }
   const next = await issueRefreshToken(stored.userId);
-  return { user: { id: stored.user.id, email: stored.user.email }, token: next };
+  return { user: { id: stored.user.id, username: stored.user.username }, token: next };
 }
 
 export async function revokeRefreshToken(token: string): Promise<void> {

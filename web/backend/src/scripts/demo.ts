@@ -6,7 +6,7 @@ const USAGE = [
   "Usage:",
   "  demo seed [--strict]",
   "  demo reset [--no-strict]",
-  "  demo snapshot --from-email <email> [--batches <id1,id2,...>]",
+  "  demo snapshot --from-username <username> [--batches <id1,id2,...>]",
 ].join("\n");
 
 async function main(): Promise<void> {
@@ -34,19 +34,19 @@ async function main(): Promise<void> {
         const { values } = parseArgs({
           args: rest,
           options: {
-            "from-email": { type: "string" },
+            "from-username": { type: "string" },
             batches: { type: "string" },
           },
         });
-        const email = values["from-email"];
-        if (!email) {
+        const username = values["from-username"];
+        if (!username) {
           throw new Error(USAGE);
         }
         const batchIds = values.batches
           ?.split(",")
           .map((id) => id.trim())
           .filter(Boolean);
-        const summary = await snapshotDemoFromUser({ email, batchIds });
+        const summary = await snapshotDemoFromUser({ username, batchIds });
         console.log(
           `Demo snapshot created: ${summary.faceLists} face list(s), ${summary.batches} batch(es), ${summary.jobs} job(s), ${summary.objectsCopied} object(s) copied`,
         );

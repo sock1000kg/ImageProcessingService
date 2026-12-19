@@ -5,7 +5,7 @@ import { useAuth } from "../context/AuthContext";
 export function RegisterPage() {
   const navigate = useNavigate();
   const { signUp } = useAuth();
-  const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [registerKey, setRegisterKey] = useState("");
   const [error, setError] = useState("");
@@ -16,7 +16,7 @@ export function RegisterPage() {
     setBusy(true);
     setError("");
     try {
-      await signUp(email, password, registerKey);
+      await signUp(username, password, registerKey);
       navigate("/");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to register");
@@ -29,13 +29,15 @@ export function RegisterPage() {
     <section className="auth-card" aria-labelledby="register-title">
       <h1 id="register-title">Register</h1>
       <form className="auth-form" aria-labelledby="register-title" onSubmit={(event) => void submit(event)}>
-        <label htmlFor="register-email">Email</label>
+        <label htmlFor="register-username">Username</label>
         <input
-          id="register-email"
-          type="email"
-          autoComplete="email"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
+          id="register-username"
+          type="text"
+          autoComplete="username"
+          minLength={3}
+          maxLength={64}
+          value={username}
+          onChange={(event) => setUsername(event.target.value)}
           required
         />
         <label htmlFor="register-password">Password</label>

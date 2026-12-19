@@ -13,10 +13,11 @@ import {
   rotateRefreshToken,
   setRefreshCookie,
 } from "../auth";
+import { usernameSchema } from "../config";
 import { badRequest } from "../errors";
 
 const credentialsSchema = z.object({
-  email: z.string().trim().toLowerCase().email("Enter a valid email address").max(320, "Email is too long"),
+  username: usernameSchema,
   password: z
     .string()
     .min(8, "Password must be at least 8 characters")
@@ -33,17 +34,17 @@ const changePasswordSchema = z.object({
 
 const deleteAccountSchema = z.object({
   password: credentialsSchema.shape.password,
-  confirmEmail: credentialsSchema.shape.email,
+  confirmUsername: credentialsSchema.shape.username,
 });
 
-function publicUser(user: { id: string; email: string }) {
-  return { id: user.id, email: user.email };
+function publicUser(user: { id: string; username: string }) {
+  return { id: user.id, username: user.username };
 }
 
 export async function registerHandler(request: Request, response: Response, next: NextFunction): Promise<void> {
   try {
     const body = registerSchema.parse(request.body);
-    const user = await registerUser(body.email, body.password, body.registerKey);
+    const user = await registerUser(body.username, body.password, body.registerKey);
     const refresh = await issueRefreshToken(user.id);
     setRefreshCookie(response, refresh);
     response.status(201).json({ user: publicUser(user), accessToken: createAccessToken(user) });
@@ -55,7 +56,7 @@ export async function registerHandler(request: Request, response: Response, next
 export async function loginHandler(request: Request, response: Response, next: NextFunction): Promise<void> {
   try {
     const body = credentialsSchema.parse(request.body);
-    const user = await authenticateUser(body.email, body.password);
+    const user = await authenticateUser(body.username, body.password);
     const refresh = await issueRefreshToken(user.id);
     setRefreshCookie(response, refresh);
     response.json({ user: publicUser(user), accessToken: createAccessToken(user) });
@@ -107,7 +108,7 @@ export async function changePasswordHandler(request: Request, response: Response
 export async function deleteAccountHandler(request: Request, response: Response, next: NextFunction): Promise<void> {
   try {
     const body = deleteAccountSchema.parse(request.body);
-    await deleteAccount(request.authUser!.id, body.password, body.confirmEmail);
+    await deleteAccount(request.authUser!.id, body.password, body.confirmUsername);
     clearRefreshCookie(response);
     response.status(204).end();
   } catch (error) {

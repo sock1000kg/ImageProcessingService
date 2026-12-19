@@ -1,78 +1,97 @@
-"""Configuration management for Engine Worker Service."""
-import os
-import uuid
+"""Configuration management for Engine Worker Service.
+
+All runtime defaults live here as typed BaseSettings fields (loaded from environment variables and optional `.env`).
+"""
+
 import shutil
-from pydantic import BaseModel, Field
+import uuid
+from typing import Annotated
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+IMAGE_JOB_DEADLINE_SECONDS = 300
+VIDEO_JOB_DEADLINE_SECONDS = 10800
 
 
-def _detect_binary(bin_name: str) -> str:
-    """Find FFmpeg/FFprobe: the FFMPEG_BIN/FFPROBE_BIN env var first, then PATH."""
-    env_bin = os.getenv(f"{bin_name.upper()}_BIN")
-    if env_bin:
-        return env_bin
-    which_bin = shutil.which(bin_name)
-    if which_bin:
-        return which_bin
-    return bin_name
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-
-class Settings(BaseModel):
-    # Worker Identity
+    # Worker identity
     worker_id: str = Field(default_factory=lambda: f"worker-{uuid.uuid4().hex[:8]}")
-    log_level: str = os.getenv("LOG_LEVEL", "INFO")
+    log_level: str = "INFO"
 
-    # NATS JetStream Configuration
-    nats_url: str = os.getenv("NATS_URL", "nats://localhost:4222")
-    nats_stream_name: str = os.getenv("NATS_STREAM_NAME", "IMAGE_JOBS")
-    nats_consumer_name: str = os.getenv("NATS_CONSUMER_NAME", "image-workers")
-    nats_subjects: list[str] = [
-        s.strip() for s in os.getenv("NATS_SUBJECTS", "jobs.image").split(",") if s.strip()
-    ]
-    nats_events_subject: str = os.getenv("NATS_EVENTS_SUBJECT", "jobs.events")
+    # NATS JetStream
+    nats_url: str = "nats://localhost:4222"
+    nats_stream_name: str = "IMAGE_JOBS"
+    nats_consumer_name: str = "image-workers"
+    nats_subjects: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["jobs.image"])
+    nats_events_subject: str = "jobs.events"
 
-    # MinIO / S3 Configuration
-    minio_endpoint: str = os.getenv("MINIO_ENDPOINT", "localhost:9000")
-    minio_access_key: str = os.getenv("MINIO_ACCESS_KEY", "imgproclocal")
-    minio_secret_key: str = os.getenv("MINIO_SECRET_KEY", "CHANGE_ME_minio_local")
-    minio_secure: bool = os.getenv("MINIO_SECURE", "false").lower() in ("true", "1", "yes")
+    # MinIO / S3
+    minio_endpoint: str = "localhost:9000"
+    minio_access_key: str = "imgproclocal"
+    minio_secret_key: str = "CHANGE_ME_minio_local"
+    minio_secure: bool = False
 
-    # Model weights directory & default model
-    models_dir: str = os.getenv("MODELS_DIR", "./models")
-    yolo_model_name: str = os.getenv("YOLO_MODEL_NAME", "yolo26n-1280-e5-dashcam-clean.pt")
+    # Model weights & defaults
+    models_dir: str = "./models"
+    yolo_model_name: str = "yolo26n-1280-e5-dashcam-clean.pt"
     # YOLO input size in px (multiple of 32). Larger finds smaller faces/plates but is slower.
-    yolo_imgsz: int = int(os.getenv("YOLO_IMGSZ", "1280"))
-    face_embedding_model: str = os.getenv("FACE_EMBEDDING_MODEL", "w600k_mbf.onnx")
+    yolo_imgsz: int = 1280
+    face_embedding_model: str = "w600k_mbf.onnx"
 
-    # Detection modes mapping (Contract §2, Task B)
-    # Format: <model_file>@<imgsz>:face=<face_threshold>,plate=<plate_threshold>
-    mode_fast: str = os.getenv(
-        "MODE_FAST",
-        "yolo26n-1280-e5-dashcam-clean.pt@1280:face=0.17,plate=0.11",
-    )
-    # Max privacy's face threshold 0.08: the lowest two-decimal value at which its face precision on the detection
-    # bench beats deface's at its default (0.670 vs 0.643), keeping recall 0.787 against deface's 0.640.
-    mode_max_privacy: str = os.getenv(
-        "MODE_MAX_PRIVACY",
-        "yolo26s-1280-e5-dashcam-clean.pt@1280:face=0.08,plate=0.05",
-    )
+    # Detection modes: <model_file>@<imgsz>:face=<face_threshold>,plate=<plate_threshold>
+    mode_fast: str = "yolo26n-1280-e5-dashcam-clean.pt@1280:face=0.17,plate=0.11"
+    # Max privacy face threshold 0.08: lowest two-decimal value beating deface precision (0.670 vs 0.643) at 0.787 recall.
+    mode_max_privacy: str = "yolo26s-1280-e5-dashcam-clean.pt@1280:face=0.08,plate=0.05"
 
-    # Resilience & Fault Tolerance
-    max_attempts: int = int(os.getenv("MAX_ATTEMPTS", "3"))
-    job_deadline_seconds: int = int(
-        os.getenv(
-            "JOB_DEADLINE_SECONDS",
-            "10800" if "video" in os.getenv("NATS_CONSUMER_NAME", "image-workers").lower() else "300",
-        )
-    )
+    # Resilience & fault tolerance
+    max_attempts: int = 3
+    # When omitted (0), resolved from pool type: 10800s for video workers, 300s for image workers.
+    job_deadline_seconds: int = 0
 
-    # Phase 2: Video Processing & Tracking Configuration
-    ffmpeg_bin: str = Field(default_factory=lambda: _detect_binary("ffmpeg"))
-    ffprobe_bin: str = Field(default_factory=lambda: _detect_binary("ffprobe"))
-    video_tracker: str = os.getenv("VIDEO_TRACKER", "bytetrack.yaml")
+    # Video processing & tracking
+    ffmpeg_bin: str = ""
+    ffprobe_bin: str = ""
+    video_tracker: str = "bytetrack.yaml"
 
-    # Contract §5 & GDPR: Whitelist Biometric Cache Expiration
-    whitelist_cache_ttl_seconds: int = int(os.getenv("WHITELIST_CACHE_TTL_SECONDS", "900"))  # Default 15 mins (900s)
-    whitelist_max_cache_size: int = int(os.getenv("WHITELIST_MAX_CACHE_SIZE", "1000"))
+    # Whitelist biometric cache (Contract §5 & GDPR)
+    whitelist_cache_ttl_seconds: int = 900
+    whitelist_max_cache_size: int = 1000
+
+    @field_validator("nats_subjects", mode="before")
+    @classmethod
+    def _parse_subjects(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [s.strip() for s in value.split(",") if s.strip()]
+        return value
+
+    @model_validator(mode="after")
+    def _finalize_defaults(self) -> "Settings":
+        if self.job_deadline_seconds <= 0:
+            self.job_deadline_seconds = VIDEO_JOB_DEADLINE_SECONDS if self.is_video_pool else IMAGE_JOB_DEADLINE_SECONDS
+        if not self.ffmpeg_bin:
+            self.ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
+        if not self.ffprobe_bin:
+            self.ffprobe_bin = shutil.which("ffprobe") or "ffprobe"
+        return self
+
+    def apply_pool_defaults(self, pool_type: str | None) -> None:
+        """Configure stream, consumer, subject, and default deadline when launched with an explicit pool_type."""
+        explicit_deadline = "job_deadline_seconds" in self.model_fields_set
+        if pool_type == "video":
+            self.nats_stream_name = "VIDEO_JOBS"
+            self.nats_consumer_name = "video-workers"
+            self.nats_subjects = ["jobs.video"]
+            if not explicit_deadline:
+                self.job_deadline_seconds = VIDEO_JOB_DEADLINE_SECONDS
+        elif pool_type == "image":
+            self.nats_stream_name = "IMAGE_JOBS"
+            self.nats_consumer_name = "image-workers"
+            self.nats_subjects = ["jobs.image"]
+            if not explicit_deadline:
+                self.job_deadline_seconds = IMAGE_JOB_DEADLINE_SECONDS
 
     @property
     def is_video_pool(self) -> bool:

@@ -131,7 +131,7 @@ def test_whitelist_reference_errors():
     embedder = FaceEmbedder(model_name="w600k_mbf.onnx")
     manager = WhitelistManager(embedder=embedder)
 
-    processor = ImageRedactProcessor(model_name="yolov8n-oiv7.pt", face_embedder=embedder, whitelist_manager=manager)
+    processor = ImageRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt", face_embedder=embedder, whitelist_manager=manager)
 
     # 1. Empty bytes
     try:
@@ -209,7 +209,7 @@ def test_vlogger_mode_two_persons():
     whitelist_manager = WhitelistManager(embedder=controlled_embedder)
 
     processor = ImageRedactProcessor(
-        model_name="yolov8n-oiv7.pt",
+        model_name="yolo26n-1280-e5-dashcam-clean.pt",
         face_embedder=controlled_embedder,
         whitelist_manager=whitelist_manager,
     )

@@ -1,0 +1,12 @@
+# Root build context ignore file for engine/Dockerfile (BuildKit <dockerfile>.dockerignore).
+# Keeps the engine Docker build context under ~40 MB by including only pyproject.toml, uv.lock, engine/src, and engine/models.
+*
+!pyproject.toml
+!uv.lock
+!engine/src/
+!engine/src/**
+!engine/models/
+!engine/models/**
+**/__pycache__/
+**/*.pyc
+engine/models/models/

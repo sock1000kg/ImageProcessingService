@@ -130,7 +130,9 @@ services:
 
   image-worker: &engine-worker
     profiles: [app]
-    build: ../engine
+    build:
+      context: ..
+      dockerfile: engine/Dockerfile
     image: imgproc-engine:local
     depends_on:
       nats-setup:

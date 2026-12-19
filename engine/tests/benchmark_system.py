@@ -68,7 +68,7 @@ def load_images_from_folder(folder_path: str, max_images=100) -> list[bytes]:
     return images
 
 
-def run_benchmark(image_bytes_list: list[bytes], model_name="yolov8n-oiv7.pt", style="pixelate"):
+def run_benchmark(image_bytes_list: list[bytes], model_name="yolo26n-1280-e5-dashcam-clean.pt", style="pixelate"):
     print("==================================================")
     print("🚀 BẮT ĐẦU ĐO ĐẠC HIỆU NĂNG ENGINE (SYSTEM BENCHMARK)")
     print("==================================================")

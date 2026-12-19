@@ -118,7 +118,7 @@ def test_exif_removal():
     test_in = Image.open(io.BytesIO(img_bytes))
     assert 0x010E in test_in.getexif(), "Setup failure: input image has no EXIF"
 
-    processor = ImageRedactProcessor(model_name="yolov8n-oiv7.pt")
+    processor = ImageRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt")
     out_bytes, summary, content_type = processor.process(
         img_bytes,
         params={"redaction": {"targets": ["face"], "style": "blackout"}},
@@ -135,7 +135,7 @@ def test_exif_removal():
 
 def test_invalid_input_file():
     print("--- [TEST 4] Error Handling: INVALID_INPUT_FILE ---")
-    processor = ImageRedactProcessor(model_name="yolov8n-oiv7.pt")
+    processor = ImageRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt")
 
     # Empty bytes
     try:
@@ -166,7 +166,7 @@ def test_invalid_input_file():
 def test_output_formats():
     print("--- [TEST 5] Multiple Output Formats (JPG, PNG, WEBP) ---")
     img_bytes = create_solid_image_with_square()
-    processor = ImageRedactProcessor(model_name="yolov8n-oiv7.pt")
+    processor = ImageRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt")
 
     for ext, expected_mime in [("jpg", "image/jpeg"), ("png", "image/png"), ("webp", "image/webp")]:
         out_bytes, summary, mime = processor.process(
@@ -184,7 +184,7 @@ def test_output_formats():
 def test_contract_result_summary_schema():
     print("--- [TEST 6] Contract §3B ResultSummary Schema Verification ---")
     img_bytes = create_solid_image_with_square(w=640, h=480)
-    processor = ImageRedactProcessor(model_name="yolov8n-oiv7.pt")
+    processor = ImageRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt")
 
     out_bytes, summary, mime = processor.process(
         img_bytes,
@@ -219,7 +219,7 @@ def test_contract_result_summary_schema():
     assert summary["redaction"]["padding"] == 0.1
 
     assert "model" in summary, "Missing model"
-    assert "yolov8n-oiv7" in summary["model"]
+    assert "yolo26n-1280-e5-dashcam-clean" in summary["model"]
 
     assert "processingTimeMs" in summary, "Missing processingTimeMs"
     assert isinstance(summary["processingTimeMs"], int)
@@ -273,7 +273,7 @@ def test_pixel_invariance_outside_box():
 def test_output_quality_presets():
     print("--- [TEST 8] Output Quality Presets (standard, high, max) ---")
     img_bytes = create_solid_image_with_square(w=400, h=400)
-    processor = ImageRedactProcessor(model_name="yolov8n-oiv7.pt")
+    processor = ImageRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt")
 
     # Test JPEG quality hierarchy: max >= high >= standard in byte size
     sizes_jpg = {}
@@ -314,7 +314,7 @@ def test_alpha_compositing_to_jpeg():
     rgba.save(buf, format="PNG")
     rgba_bytes = buf.getvalue()
 
-    processor = ImageRedactProcessor(model_name="yolov8n-oiv7.pt")
+    processor = ImageRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt")
     out_bytes, _, mime = processor.process(
         rgba_bytes,
         params={},
@@ -349,7 +349,7 @@ def test_parse_confidence_thresholds():
 
 def test_per_class_threshold_filtering():
     print("--- [TEST 11] Per-Class Threshold Filtering in ImageRedact ---")
-    processor = ImageRedactProcessor(model_name="yolov8n-oiv7.pt")
+    processor = ImageRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt")
     img_bytes = create_solid_image_with_square(w=400, h=400)
 
     class MockBox:
@@ -445,7 +445,7 @@ def test_detection_modes_and_model_swapping():
     """Verify Task B: params.detection.mode selection, memory management, and threshold inheritance."""
     print("--- [TEST 13] Detection Modes & Memory Swapping (fast, max_privacy) ---")
     img_bytes = create_solid_image_with_square(w=400, h=400)
-    processor = ImageRedactProcessor(model_name="yolo26n-1280-e20-crowd.pt")
+    processor = ImageRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt")
 
     # 1. Mode 'fast' -> uses yolo26n
     _, summary_fast, _ = processor.process(

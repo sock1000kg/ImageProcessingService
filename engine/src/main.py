@@ -27,16 +27,7 @@ SHUTDOWN_CLOSE_SECONDS = 10
 
 class EngineWorker:
     def __init__(self, pool_type: str = None):
-        if pool_type == "video":
-            settings.nats_stream_name = "VIDEO_JOBS"
-            settings.nats_consumer_name = "video-workers"
-            settings.nats_subjects = ["jobs.video"]
-            settings.job_deadline_seconds = int(os.getenv("JOB_DEADLINE_SECONDS", "10800"))
-        elif pool_type == "image":
-            settings.nats_stream_name = "IMAGE_JOBS"
-            settings.nats_consumer_name = "image-workers"
-            settings.nats_subjects = ["jobs.image"]
-            settings.job_deadline_seconds = int(os.getenv("JOB_DEADLINE_SECONDS", "300"))
+        settings.apply_pool_defaults(pool_type)
 
         self.storage = StorageClient()
         self.messaging = MessagingClient()

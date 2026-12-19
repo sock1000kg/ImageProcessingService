@@ -372,7 +372,7 @@ describe("Face Lists Frontend DOM Tests (Task 39)", () => {
       expect(screen.getByText("VIP Team")).toBeDefined();
     });
 
-    it("creates a new allow list via the form on overview and updates the list", async () => {
+    it("creates a new allow list via the modal dialog on overview and updates the list", async () => {
       render(
         <MemoryRouter initialEntries={["/"]}>
           <DashboardPage />
@@ -383,27 +383,85 @@ describe("Face Lists Frontend DOM Tests (Task 39)", () => {
         expect(screen.getByText("Family List")).toBeDefined();
       });
 
-      // Heading is "Create an allow list"
-      expect(screen.getByRole("heading", { name: /create.*allow list/i })).toBeDefined();
+      // By default on Overview, the "Create allow list" form is NOT rendered inline
+      expect(screen.queryByRole("form", { name: /create allow list/i })).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      // Open the modal dialog via the "New allow list" button in the header
+      const newListBtn = screen.getByRole("button", { name: /new allow list/i });
+      fireEvent.click(newListBtn);
+
+      await waitFor(() => {
+        expect(screen.getByRole("dialog")).toBeDefined();
+      });
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByRole("heading", { name: /create.*allow list/i })).toBeDefined();
 
       // Name input
-      const nameInput = screen.getByRole("textbox", { name: /^name$/i });
+      const nameInput = within(dialog).getByRole("textbox", { name: /^name$/i });
       fireEvent.change(nameInput, { target: { value: "Colleagues" } });
 
       // Add face files via file picker
-      const fileInput = screen.getByLabelText(/references/i) as HTMLInputElement;
+      const fileInput = within(dialog).getByLabelText(/references/i) as HTMLInputElement;
       expect(fileInput).toBeDefined();
       const face1 = makeFile("face1.jpg");
       fireEvent.change(fileInput, { target: { files: [face1] } });
 
       // Submit the form with "Save list" button
-      const saveBtn = screen.getByRole("button", { name: /save/i });
+      const saveBtn = within(dialog).getByRole("button", { name: /save list/i });
       expect((saveBtn as HTMLButtonElement).disabled).toBe(false);
       fireEvent.click(saveBtn);
 
+      // Dialog closes and the created list is prepended to the grid
       await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
         expect(screen.getByText("New Allow List")).toBeDefined();
       });
+      const cards = screen.getAllByRole("article");
+      expect(cards[0].getAttribute("aria-label")).toBe("New Allow List");
+    });
+
+    it("canceling the create allow list dialog closes it and discards unsaved draft fields", async () => {
+      render(
+        <MemoryRouter initialEntries={["/"]}>
+          <DashboardPage />
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Family List")).toBeDefined();
+      });
+
+      const newListBtn = screen.getByRole("button", { name: /new allow list/i });
+      fireEvent.click(newListBtn);
+
+      await waitFor(() => {
+        expect(screen.getByRole("dialog")).toBeDefined();
+      });
+      const dialog = screen.getByRole("dialog");
+      const nameInput = within(dialog).getByRole("textbox", { name: /^name$/i }) as HTMLInputElement;
+      fireEvent.change(nameInput, { target: { value: "Draft List" } });
+      expect(nameInput.value).toBe("Draft List");
+
+      const fileInput = within(dialog).getByLabelText(/references/i) as HTMLInputElement;
+      fireEvent.change(fileInput, { target: { files: [makeFile("draft.jpg")] } });
+
+      // Cancel closes the dialog
+      fireEvent.click(within(dialog).getByRole("button", { name: /cancel/i }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+
+      // Re-opening shows clean empty fields
+      fireEvent.click(newListBtn);
+      await waitFor(() => {
+        expect(screen.getByRole("dialog")).toBeDefined();
+      });
+      const reopened = screen.getByRole("dialog");
+      const reopenedName = within(reopened).getByRole("textbox", { name: /^name$/i }) as HTMLInputElement;
+      expect(reopenedName.value).toBe("");
+      const saveBtn = within(reopened).getByRole("button", { name: /save list/i }) as HTMLButtonElement;
+      expect(saveBtn.disabled).toBe(true);
     });
 
     it("View opens the dialog with the list name and N thumbnails, clicking thumbnail 3 shows face 3 large, arrow keys switch faces, Esc and Close close it", async () => {

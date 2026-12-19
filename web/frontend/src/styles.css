@@ -2542,6 +2542,11 @@ input[type="range"].comparison-range::-moz-range-thumb {
 }
 
 .saved-face-lists-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   margin-bottom: 1rem;
 }
 
@@ -2615,6 +2620,16 @@ input[type="range"].comparison-range::-moz-range-thumb {
 
 .saved-face-list-card-meta {
   margin-top: 0.25rem;
+}
+
+.create-face-list-dialog {
+  width: min(560px, 95vw);
+}
+
+.create-face-list-form {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
 }
 
 .saved-face-lists-form {

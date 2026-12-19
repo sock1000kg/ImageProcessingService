@@ -4,20 +4,13 @@
  * Why on overview: Keeps the media library exclusively focused on image batches while giving
  * users an immediate workspace dashboard to view, create, and delete reusable face whitelist profiles.
  */
-import { FormEvent, useEffect, useRef, useState } from "react";
-import {
-  addFacesToList,
-  createFaceList,
-  deleteFaceFromList,
-  deleteFaceList,
-  listFaceLists,
-  renameFaceList,
-} from "../api";
+import { useEffect, useRef, useState } from "react";
+import { addFacesToList, deleteFaceFromList, deleteFaceList, listFaceLists, renameFaceList } from "../api";
 import { FaceListItem, MessageHandler } from "../types";
+import { CreateFaceListDialog } from "./CreateFaceListDialog";
 import { DeleteBatchDialog } from "./DeleteBatchDialog";
 import { FaceListViewer } from "./FaceListViewer";
-import { WhitelistUploader } from "./WhitelistUploader";
-import { TrashIcon, UserListIcon } from "@phosphor-icons/react";
+import { PlusIcon, TrashIcon, UserListIcon } from "@phosphor-icons/react";
 import { Banner } from "./ui/Banner";
 import { RejectedFilesNotice } from "./RejectedFilesNotice";
 import { addWhitelistFiles, FileSelectionIssue, MAX_FACE_LIST_FILES } from "./file-selection";
@@ -48,11 +41,7 @@ export function SavedFaceListsPanel({ onMessage }: SavedFaceListsPanelProps = {}
   const [addError, setAddError] = useState<string | null>(null);
   const [rejectedIssues, setRejectedIssues] = useState<FileSelectionIssue[]>([]);
 
-  // New list form state
-  const [newListName, setNewListName] = useState("");
-  const [newFiles, setNewFiles] = useState<File[]>([]);
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const fetchLists = async () => {
     try {
@@ -161,34 +150,20 @@ export function SavedFaceListsPanel({ onMessage }: SavedFaceListsPanelProps = {}
     }
   };
 
-  const handleCreateList = async (event: FormEvent) => {
-    event.preventDefault();
-    const trimmed = newListName.trim();
-    if (!trimmed || newFiles.length === 0 || saving) return;
-
-    setSaving(true);
-    setFormError(null);
-    try {
-      const result = await createFaceList(trimmed, newFiles);
-      setFaceLists((prev) => [result.list, ...prev]);
-      setNewListName("");
-      setNewFiles([]);
-      onMessage?.("Allow list created");
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Failed to create allow list");
-    } finally {
-      setSaving(false);
-    }
-  };
-
   // Why section: allow lists panel is styled within regular workspace layout
   return (
     <section className="saved-face-lists-section">
       <div className="saved-face-lists-header">
-        <h2>Allow lists</h2>
-        <p className="subtitle saved-face-lists-subtitle">
-          Reusable allow lists kept under your account until deleted.
-        </p>
+        <div>
+          <h2>Allow lists</h2>
+          <p className="subtitle saved-face-lists-subtitle">
+            Reusable allow lists kept under your account until deleted.
+          </p>
+        </div>
+        <button type="button" className="secondary-button" onClick={() => setCreateOpen(true)}>
+          <PlusIcon aria-hidden />
+          <span>New allow list</span>
+        </button>
       </div>
 
       <input
@@ -211,7 +186,7 @@ export function SavedFaceListsPanel({ onMessage }: SavedFaceListsPanelProps = {}
             <UserListIcon aria-hidden />
           </span>
           <h3>No allow lists</h3>
-          <p>Create an allow list below to reuse reference faces across batches.</p>
+          <p>Create an allow list to reuse reference faces across batches.</p>
         </div>
       ) : (
         <div className="library-grid">
@@ -275,38 +250,16 @@ export function SavedFaceListsPanel({ onMessage }: SavedFaceListsPanelProps = {}
         </div>
       )}
 
-      <form className="saved-face-lists-form" aria-label="Create allow list" onSubmit={(e) => void handleCreateList(e)}>
-        <h3 className="saved-face-lists-form-title">Create an allow list</h3>
-        <div className="batch-name-group">
-          <label htmlFor="new-face-list-name" className="mini-label">
-            Name
-          </label>
-          <input
-            id="new-face-list-name"
-            type="text"
-            className="text-input space-above-1"
-            maxLength={100}
-            placeholder="e.g. VIP Team, Family"
-            aria-label="Name"
-            value={newListName}
-            onChange={(e) => setNewListName(e.target.value)}
-            disabled={saving}
-            required
-          />
-        </div>
-
-        <WhitelistUploader files={newFiles} onChange={setNewFiles} showSavedSelector={false} showSaveAsList={false} />
-
-        {formError && <p className="field-error saved-face-lists-error">{formError}</p>}
-
-        <button
-          type="submit"
-          className="primary-button saved-face-lists-submit"
-          disabled={!newListName.trim() || newFiles.length === 0 || saving}
-        >
-          {saving ? "Saving…" : "Save list"}
-        </button>
-      </form>
+      {createOpen && (
+        <CreateFaceListDialog
+          onClose={() => setCreateOpen(false)}
+          onCreated={(created) => {
+            setFaceLists((prev) => [created, ...prev]);
+            setCreateOpen(false);
+            onMessage?.("Allow list created");
+          }}
+        />
+      )}
 
       <DeleteBatchDialog
         open={Boolean(deletingList)}

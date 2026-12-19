@@ -3,7 +3,15 @@
  * and authenticated workspace environments, plus the initial session loading state.
  */
 import { Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
-import { ImagesIcon, PlusIcon, SignOutIcon, SquaresFourIcon, StackIcon, XIcon } from "@phosphor-icons/react";
+import {
+  GearSixIcon,
+  ImagesIcon,
+  PlusIcon,
+  SignOutIcon,
+  SquaresFourIcon,
+  StackIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import { useAuth } from "../context/AuthContext";
 import { Banner } from "./ui/Banner";
 import { SyncStatus } from "./SyncStatus";
@@ -24,6 +32,37 @@ function Brand() {
   );
 }
 
+function topbarMeta(pathname: string): { title: string; subtitle: string; syncIntervalMs: number | null } {
+  if (/^\/batches\/[^/]+\/rerun$/.test(pathname)) {
+    return { title: "Rerun batch", subtitle: "Rerun a batch with different configs", syncIntervalMs: null };
+  }
+  if (pathname === "/batches/new") {
+    return {
+      title: "Create a batch",
+      subtitle: "Configure redaction once. Workers handle the rest asynchronously.",
+      syncIntervalMs: null,
+    };
+  }
+  if (pathname === "/library") {
+    return {
+      title: "Media library",
+      subtitle: "Manage stored originals, completed results, and account storage.",
+      syncIntervalMs: null,
+    };
+  }
+  if (pathname === "/settings") {
+    return { title: "Settings", subtitle: "Manage your password and account.", syncIntervalMs: null };
+  }
+  if (/^\/batches\/[^/]+$/.test(pathname)) {
+    return { title: "Batch review", subtitle: "", syncIntervalMs: BATCH_SYNC_MS };
+  }
+  return {
+    title: "Your workspace",
+    subtitle: "Monitor processing and review protected media in one place.",
+    syncIntervalMs: pathname === "/" ? STATS_SYNC_MS : null,
+  };
+}
+
 /**
  * Topbar header component reflecting the active view's context and sync telemetry.
  * Keeps batch name out of h1 and hides the subtitle when empty.
@@ -31,33 +70,7 @@ function Brand() {
 function Topbar() {
   const location = useLocation();
   const syncStatus = useSyncStatus();
-  const isCreate = location.pathname === "/batches/new";
-  const isRerun = Boolean(location.pathname.match(/^\/batches\/[^/]+\/rerun$/));
-  const isLibrary = location.pathname === "/library";
-  const isOverview = location.pathname === "/";
-  const isBatch = Boolean(location.pathname.match(/^\/batches\/[^/]+$/) && !isCreate);
-
-  const syncIntervalMs = isBatch ? BATCH_SYNC_MS : isOverview ? STATS_SYNC_MS : null;
-
-  const title = isRerun
-    ? "Rerun batch"
-    : isCreate
-      ? "Create a batch"
-      : isLibrary
-        ? "Media library"
-        : isBatch
-          ? "Batch review"
-          : "Your workspace";
-
-  const subtitle = isRerun
-    ? "Rerun a batch with different configs"
-    : isCreate
-      ? "Configure redaction once. Workers handle the rest asynchronously."
-      : isLibrary
-        ? "Manage stored originals, completed results, and account storage."
-        : isBatch
-          ? ""
-          : "Monitor processing and review protected media in one place.";
+  const { title, subtitle, syncIntervalMs } = topbarMeta(location.pathname);
 
   return (
     <header className="topbar">
@@ -109,6 +122,13 @@ function Sidebar({ activeBatchId }: SidebarProps) {
           className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`.trim()}
         >
           <PlusIcon aria-hidden /> <span>New batch</span>
+        </NavLink>
+        <NavLink
+          to="/settings"
+          title="Settings"
+          className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`.trim()}
+        >
+          <GearSixIcon aria-hidden /> <span>Settings</span>
         </NavLink>
         {activeBatchId && (
           <NavLink

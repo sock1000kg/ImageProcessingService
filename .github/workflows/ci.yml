@@ -45,7 +45,9 @@ jobs:
               - 'engine/models/**'
               - 'engine/tests/**'
               - 'engine/Dockerfile'
-              - 'engine/requirements.txt'
+              - 'engine/Dockerfile.dockerignore'
+              - 'pyproject.toml'
+              - 'uv.lock'
               - 'engine/ruff.toml'
               - '.github/workflows/ci.yml'
 
@@ -156,4 +158,5 @@ jobs:
       # Plain docker build (no buildx builder to boot, no push): checks the image builds.
       - name: Build image
         if: github.event_name == 'pull_request'
-        run: docker build -t imgproc-engine:ci .
+        working-directory: .
+        run: docker build -f engine/Dockerfile -t imgproc-engine:ci .

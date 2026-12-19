@@ -185,7 +185,7 @@ def test_vfr_input_is_converted_and_uploaded():
             video_bytes = f.read()
 
     storage = _RecordingStorage()
-    processor = VideoRedactProcessor(model_name="yolov8n-oiv7.pt", imgsz=640)
+    processor = VideoRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt", imgsz=640)
     _, summary, _ = processor.process(
         input_bytes=video_bytes,
         params={},
@@ -568,7 +568,7 @@ def test_two_pass_video_redaction_pipeline():
     video_bytes = _create_synthetic_video(width=320, height=240, fps=25.0, num_frames=25)
 
     processor = VideoRedactProcessor(
-        model_name="yolov8n-oiv7.pt",
+        model_name="yolo26n-1280-e5-dashcam-clean.pt",
         imgsz=640,
     )
 
@@ -605,7 +605,7 @@ def test_two_pass_video_redaction_pipeline():
     assert "tracks" in result_summary
     assert "counts" in result_summary
     assert result_summary["tracker"] == "bytetrack"
-    assert result_summary["model"] == "yolov8n-oiv7"
+    assert result_summary["model"] == "yolo26n-1280-e5-dashcam-clean"
 
     # Verify both DETECTING and RENDERING stages emitted progress
     stages_seen = set(s for _, s in progress_stages)
@@ -638,7 +638,7 @@ def test_track_level_face_whitelist_matching():
     whitelist_mgr = WhitelistManager(embedder=controlled_embedder)
 
     processor = VideoRedactProcessor(
-        model_name="yolov8n-oiv7.pt",
+        model_name="yolo26n-1280-e5-dashcam-clean.pt",
         face_embedder=controlled_embedder,
         whitelist_manager=whitelist_mgr,
     )
@@ -712,7 +712,7 @@ def test_track_level_face_whitelist_matching():
 def test_whitelist_reference_error_propagation():
     """Verify WhitelistReferenceError is raised when reference face is invalid."""
     print("Test 11: Kiểm tra ném WhitelistReferenceError khi ảnh mẫu hỏng/rỗng...")
-    processor = VideoRedactProcessor(model_name="yolov8n-oiv7.pt")
+    processor = VideoRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt")
     video_bytes = _create_synthetic_video(width=320, height=240, fps=25.0, num_frames=10)
 
     # Reference spec with empty bytes
@@ -751,7 +751,7 @@ def test_two_pass_video_redaction_with_whitelist_e2e():
     whitelist_mgr = WhitelistManager(embedder=embedder)
 
     processor = VideoRedactProcessor(
-        model_name="yolov8n-oiv7.pt",
+        model_name="yolo26n-1280-e5-dashcam-clean.pt",
         face_embedder=embedder,
         whitelist_manager=whitelist_mgr,
     )

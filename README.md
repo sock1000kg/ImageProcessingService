@@ -17,12 +17,13 @@ An open-source cloud service that automatically detects and redacts **faces** an
 5. **Report:** workers publish events back to NATS. The backend updates PostgreSQL, and the UI shows before/after, lets the user re-tune the redaction, and exports a JSON report.
 
 ## Documentation
+- [`map/AGENTS.md`](map/AGENTS.md): system map — nouns, processes, and change-impact index
 - [`docs/integration-contracts.md`](docs/integration-contracts.md): message formats, streams, object paths, ownership
-- [`docs/milestones.md`](docs/milestones.md): Phase 1 and 2 milestones per team
 - [`docs/architecture.md`](docs/architecture.md): system design
-- [`docs/phân-công-và-guideline.md`](docs/phân-công-và-guideline.md): team roles and dev workflow
+- [`docs/report-material/decisions.md`](docs/report-material/decisions.md): explicit architecture and infrastructure decisions
 
 ## Repository structure
+- `/map`: ICM system map for orienting and tracing change impact
 - `/web`: frontend UI and REST API backend
 - `/engine`: Python redaction workers
-- `/infra`: Kubernetes manifests, KEDA, deployment scripts (see `infra/AGENTS.md`)
+- `/infra`: Kubernetes manifests, KEDA, deployment scripts (see [`infra/docs/endpoints.md`](infra/docs/endpoints.md))

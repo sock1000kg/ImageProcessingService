@@ -68,7 +68,7 @@ All commands below use Windows PowerShell. Run them from the repository root unl
 Create `infra/.env` from the example if it does not exist:
 
 ```powershell
-Set-Location "E:\cacvandehiendaicntt\ImageProcessingService"
+Set-Location "E:\cacvandehiendaicntt\RedactFunnel"
 if (!(Test-Path ".\infra\.env")) {
   Copy-Item ".\infra\.env.example" ".\infra\.env"
 }
@@ -225,7 +225,7 @@ Invoke-WebRequest http://localhost:3000/ready
 In another terminal:
 
 ```powershell
-Set-Location "E:\cacvandehiendaicntt\ImageProcessingService\web"
+Set-Location "E:\cacvandehiendaicntt\RedactFunnel\web"
 npm run dev:frontend
 ```
 
@@ -242,7 +242,7 @@ The Vite server proxies:
 The Web can build and start without Engine, but jobs require an Engine worker:
 
 ```powershell
-Set-Location "E:\cacvandehiendaicntt\ImageProcessingService\engine"
+Set-Location "E:\cacvandehiendaicntt\RedactFunnel\engine"
 python -m src.main
 ```
 

@@ -141,7 +141,7 @@ def test_render_redacts_only_chosen_tracks():
     tracks_key = "b/j/tracks.json.gz"
     storage = FakeStorage({("results", tracks_key): encode_track_boxes(tracks_payload)})
 
-    renderer = VideoRedactProcessor(model_name="yolov8n-oiv7.pt", imgsz=640)
+    renderer = VideoRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt", imgsz=640)
     processor = VideoRenderProcessor(renderer=renderer)
     out_bytes, summary, content_type = processor.process(
         input_bytes=video_bytes,
@@ -175,7 +175,7 @@ def test_render_custom_keyframes_slide_and_hold():
     tracks_payload = {"version": 1, "fps": 25.0, "width": 320, "height": 240, "tracks": []}
     storage = FakeStorage({("results", tracks_key): encode_track_boxes(tracks_payload)})
 
-    renderer = VideoRedactProcessor(model_name="yolov8n-oiv7.pt", imgsz=640)
+    renderer = VideoRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt", imgsz=640)
     processor = VideoRenderProcessor(renderer=renderer)
     out_bytes, summary, _ = processor.process(
         input_bytes=video_bytes,
@@ -221,7 +221,7 @@ def test_render_rejects_bad_params():
         }
     )
 
-    renderer = VideoRedactProcessor(model_name="yolov8n-oiv7.pt", imgsz=640)
+    renderer = VideoRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt", imgsz=640)
     processor = VideoRenderProcessor(renderer=renderer)
 
     bad_cases = [
@@ -280,7 +280,7 @@ def test_render_rejects_bad_params():
 def test_render_missing_tracks_file_is_invalid_input():
     """A tracks object that does not exist is a permanent input error, not a retry."""
     video_bytes = _create_synthetic_video(width=320, height=240, fps=25.0, num_frames=10)
-    processor = VideoRenderProcessor(renderer=VideoRedactProcessor(model_name="yolov8n-oiv7.pt", imgsz=640))
+    processor = VideoRenderProcessor(renderer=VideoRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt", imgsz=640))
 
     with pytest.raises(InvalidInputFileError):
         processor.process(
@@ -302,7 +302,7 @@ def test_render_transient_storage_error_is_retried():
         def download_file(self, bucket: str, key: str) -> bytes:
             raise ConnectionError("storage temporarily unreachable")
 
-    processor = VideoRenderProcessor(renderer=VideoRedactProcessor(model_name="yolov8n-oiv7.pt", imgsz=640))
+    processor = VideoRenderProcessor(renderer=VideoRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt", imgsz=640))
 
     with pytest.raises(TransientStorageError):
         processor.process(
@@ -320,7 +320,7 @@ def test_redact_uploads_track_boxes():
     """video-redact uploads tracks.json.gz next to output_key and sets tracksKey."""
     video_bytes = _create_synthetic_video(width=320, height=240, fps=25.0, num_frames=10)
     storage = FakeStorage()
-    processor = VideoRedactProcessor(model_name="yolov8n-oiv7.pt", imgsz=640)
+    processor = VideoRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt", imgsz=640)
 
     _, summary, _ = processor.process(
         input_bytes=video_bytes,
@@ -349,7 +349,7 @@ def test_redact_uploads_track_boxes():
 def test_redact_without_storage_keeps_tracks_inline():
     """video-redact without a storage client keeps tracks inline and omits tracksKey."""
     video_bytes = _create_synthetic_video(width=320, height=240, fps=25.0, num_frames=10)
-    processor = VideoRedactProcessor(model_name="yolov8n-oiv7.pt", imgsz=640)
+    processor = VideoRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt", imgsz=640)
 
     _, summary, _ = processor.process(
         input_bytes=video_bytes,

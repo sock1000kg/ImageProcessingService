@@ -12,7 +12,9 @@ name: images
       - 'engine/models/**'
       - 'engine/tests/**'
       - 'engine/Dockerfile'
-      - 'engine/requirements.txt'
+      - 'engine/Dockerfile.dockerignore'
+      - 'pyproject.toml'
+      - 'uv.lock'
       - 'engine/ruff.toml'
       - '.github/workflows/images.yml'
   workflow_dispatch:
@@ -87,7 +89,9 @@ jobs:
               - 'engine/models/**'
               - 'engine/tests/**'
               - 'engine/Dockerfile'
-              - 'engine/requirements.txt'
+              - 'engine/Dockerfile.dockerignore'
+              - 'pyproject.toml'
+              - 'uv.lock'
               - 'engine/ruff.toml'
               - '.github/workflows/images.yml'
 
@@ -106,7 +110,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || steps.filter.outputs.changed == 'true'
         uses: docker/build-push-action@v6
         with:
-          context: engine
+          context: .
+          file: engine/Dockerfile
           platforms: linux/amd64
           push: true
           tags: |

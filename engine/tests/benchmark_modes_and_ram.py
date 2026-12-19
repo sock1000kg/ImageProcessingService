@@ -52,8 +52,8 @@ def run_benchmark():
     assert avg_render < 50, f"ImageRender latency should be < 50ms, got {avg_render:.1f}ms"
 
     # 2. Benchmark ImageRedactProcessor Mode FAST (yolo26n)
-    print("\n--- 2. ImageRedactProcessor: Mode FAST (yolo26n-1280-e20-crowd.pt) ---")
-    redact_proc = ImageRedactProcessor(model_name="yolo26n-1280-e20-crowd.pt")
+    print("\n--- 2. ImageRedactProcessor: Mode FAST (yolo26n-1280-e5-dashcam-clean.pt) ---")
+    redact_proc = ImageRedactProcessor(model_name="yolo26n-1280-e5-dashcam-clean.pt")
     # Warm-up
     redact_proc.process(img_bytes, {"detection": {"mode": "fast"}}, "result.jpg")
     t0 = time.perf_counter()

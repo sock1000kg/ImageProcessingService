@@ -9,6 +9,7 @@ import { LibraryPage } from "./pages/LibraryPage";
 import { BatchPage } from "./pages/BatchPage";
 import { RerunBatchPage } from "./pages/RerunBatchPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { LoginPage } from "./pages/LoginPage";
 import { RegisterPage } from "./pages/RegisterPage";
@@ -75,6 +76,7 @@ function AuthenticatedApp() {
         <Route path="/batches/new" element={<CreateBatchPage onMessage={setMessage} />} />
         <Route path="/batches/:id/rerun" element={<RerunBatchPage onMessage={setMessage} />} />
         <Route path="/batches/:id" element={<BatchPage onMessage={setMessage} />} />
+        <Route path="/settings" element={<SettingsPage onMessage={setMessage} />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

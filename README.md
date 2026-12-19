@@ -1,4 +1,4 @@
-# Cloud-Native Privacy Service
+# RedactFunnel
 
 An open-source cloud service that automatically detects and redacts **faces** and **license plates** in images and short videos (blur, pixelate or blackout), with a face whitelist to keep the people you choose. It's built cloud-native and event-driven, and scales its workers with demand on a small, CPU-only Kubernetes node (2C/4T, 12GB RAM).
 

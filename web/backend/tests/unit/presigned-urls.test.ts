@@ -613,7 +613,7 @@ describe("Presigned URLs Backend Unit Tests (Task 87)", () => {
       const server = http.createServer(app);
       await new Promise<void>((resolve) => server.listen(0, resolve));
       const port = (server.address() as { port: number }).port;
-      const headers = { Authorization: `Bearer ${createAccessToken({ id: userId, email: "user@example.com" })}` };
+      const headers = { Authorization: `Bearer ${createAccessToken({ id: userId, username: "user1" })}` };
 
       try {
         const testUuid = "11111111-1111-4111-8111-111111111111";

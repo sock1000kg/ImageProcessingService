@@ -11,7 +11,7 @@ describe("DeleteAccountForm DOM tests", () => {
   beforeEach(() => {
     signOutMock.mockReset().mockResolvedValue(undefined);
     vi.spyOn(authContextModule, "useOptionalAuth").mockReturnValue({
-      user: { id: "user-1", email: "user@example.com" },
+      user: { id: "user-1", username: "alice" },
       status: "authenticated",
       signIn: vi.fn(),
       signUp: vi.fn(),
@@ -24,14 +24,14 @@ describe("DeleteAccountForm DOM tests", () => {
     vi.restoreAllMocks();
   });
 
-  it("does not call deleteAccount when confirmEmail does not match and reports an error via onMessage", async () => {
+  it("does not call deleteAccount when confirmUsername does not match and reports an error via onMessage", async () => {
     const deleteAccountSpy = vi.spyOn(authModule, "deleteAccount").mockResolvedValue(undefined);
     const onMessage = vi.fn();
 
     render(<DeleteAccountForm onMessage={onMessage} />);
 
-    fireEvent.change(screen.getByLabelText("Confirm your email"), {
-      target: { value: "wrong@example.com" },
+    fireEvent.change(screen.getByLabelText("Confirm your username"), {
+      target: { value: "bob" },
     });
     fireEvent.change(screen.getByLabelText("Current password"), {
       target: { value: "password123" },
@@ -39,20 +39,20 @@ describe("DeleteAccountForm DOM tests", () => {
     fireEvent.submit(screen.getByRole("form", { name: "Delete account" }));
 
     await waitFor(() => {
-      expect(onMessage).toHaveBeenCalledWith("Email does not match your account", { variant: "error" });
+      expect(onMessage).toHaveBeenCalledWith("Username does not match your account", { variant: "error" });
     });
     expect(deleteAccountSpy).not.toHaveBeenCalled();
     expect(signOutMock).not.toHaveBeenCalled();
   });
 
-  it("calls deleteAccount(password, confirmEmail) and signOut() on valid submission", async () => {
+  it("calls deleteAccount(password, confirmUsername) and signOut() on valid submission", async () => {
     const deleteAccountSpy = vi.spyOn(authModule, "deleteAccount").mockResolvedValue(undefined);
     const onMessage = vi.fn();
 
     render(<DeleteAccountForm onMessage={onMessage} />);
 
-    fireEvent.change(screen.getByLabelText("Confirm your email"), {
-      target: { value: "USER@example.com" },
+    fireEvent.change(screen.getByLabelText("Confirm your username"), {
+      target: { value: "ALICE" },
     });
     fireEvent.change(screen.getByLabelText("Current password"), {
       target: { value: "password123" },
@@ -60,7 +60,7 @@ describe("DeleteAccountForm DOM tests", () => {
     fireEvent.submit(screen.getByRole("form", { name: "Delete account" }));
 
     await waitFor(() => {
-      expect(deleteAccountSpy).toHaveBeenCalledWith("password123", "USER@example.com");
+      expect(deleteAccountSpy).toHaveBeenCalledWith("password123", "ALICE");
       expect(signOutMock).toHaveBeenCalledTimes(1);
     });
     expect(onMessage).not.toHaveBeenCalled();
@@ -74,8 +74,8 @@ describe("DeleteAccountForm DOM tests", () => {
 
     render(<DeleteAccountForm onMessage={onMessage} />);
 
-    fireEvent.change(screen.getByLabelText("Confirm your email"), {
-      target: { value: "user@example.com" },
+    fireEvent.change(screen.getByLabelText("Confirm your username"), {
+      target: { value: "alice" },
     });
     fireEvent.change(screen.getByLabelText("Current password"), {
       target: { value: "password123" },

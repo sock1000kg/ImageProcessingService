@@ -167,11 +167,11 @@ spec:
             # PUBLIC_DEMO=true and DEMO_USER_PASSWORD is set.
             - name: PUBLIC_DEMO
               value: "true"
-            - name: DEMO_USER_EMAIL
+            - name: DEMO_USER_USERNAME
               valueFrom:
                 configMapKeyRef:
                   name: web-demo-config
-                  key: DEMO_USER_EMAIL
+                  key: DEMO_USER_USERNAME
             - name: DEMO_USER_PASSWORD
               valueFrom:
                 secretKeyRef:

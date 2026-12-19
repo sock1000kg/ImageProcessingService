@@ -124,14 +124,14 @@ function Sidebar({ activeBatchId }: SidebarProps) {
         <div className="sidebar-divider" />
         <div className="sidebar-footer-row">
           {user && (
-            <span className="user-email" title={user.email}>
-              {user.email}
+            <span className="user-name" title={user.username}>
+              {user.username}
             </span>
           )}
           <ThemeToggle />
         </div>
         {user && (
-          <button type="button" className="secondary-button" title={user.email} onClick={() => void signOut()}>
+          <button type="button" className="secondary-button" title={user.username} onClick={() => void signOut()}>
             <SignOutIcon aria-hidden />
             <span>Sign out</span>
           </button>

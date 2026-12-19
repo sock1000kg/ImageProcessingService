@@ -193,7 +193,7 @@ describe("Polling, ordered batch updates, settled detection, and Live sync", () 
           return {
             ok: true,
             status: 200,
-            json: async () => ({ user: { id: "u1", email: "user@example.com" } }),
+            json: async () => ({ user: { id: "u1", username: "user1" } }),
           } as Response;
         }
         if (url.includes("/api/batches/batch-1/report")) {

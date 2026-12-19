@@ -32,7 +32,7 @@ describe("Batch Service Integration Tests", () => {
       await prisma.user.create({
         data: {
           id: userId,
-          email: `batch-test-${userId}@example.com`,
+          username: `batch-test-${userId}`,
           passwordHash: "dummy-hash",
         },
       });

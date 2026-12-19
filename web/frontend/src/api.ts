@@ -228,7 +228,7 @@ export function getLimits(): Promise<{
   imageUploadMaxBytes: number;
   videoUploadMaxBytes: number;
   batchMaxFiles: number;
-  demo?: { email: string; password: string } | null;
+  demo?: { username: string; password: string } | null;
 }> {
   return request("/api/limits");
 }

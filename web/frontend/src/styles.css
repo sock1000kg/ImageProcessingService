@@ -141,7 +141,7 @@ main:focus {
   background: var(--border);
   margin-bottom: 6px;
 }
-.sidebar .user-email {
+.sidebar .user-name {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -286,7 +286,7 @@ input[type="number"] {
   color: var(--text-3);
   font-size: var(--text-sm);
 }
-.user-email {
+.user-name {
   color: var(--text-3);
   font-size: var(--text-sm);
 }
@@ -1914,7 +1914,7 @@ input[type="range"].comparison-range::-moz-range-thumb {
   .app-shell:has(.details-card) .sidebar .brand-wordmark,
   .app-shell:has(.details-card) .sidebar .brand > span:not(.brand-mark),
   .app-shell:has(.details-card) .sidebar .nav-item span,
-  .app-shell:has(.details-card) .sidebar .user-email,
+  .app-shell:has(.details-card) .sidebar .user-name,
   .app-shell:has(.details-card) .sidebar .sidebar-footer button span {
     position: absolute;
     width: 1px;
@@ -2018,7 +2018,7 @@ input[type="range"].comparison-range::-moz-range-thumb {
     align-items: center;
   }
   .sidebar-divider,
-  .sidebar .user-email {
+  .sidebar .user-name {
     display: none;
   }
   .sidebar nav {

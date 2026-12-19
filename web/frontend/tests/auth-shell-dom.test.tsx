@@ -18,10 +18,10 @@ const mockSignIn = vi.fn().mockResolvedValue(undefined);
 const mockSignUp = vi.fn().mockResolvedValue(undefined);
 const mockSignOut = vi.fn().mockResolvedValue(undefined);
 
-function setAuthState(status: "loading" | "authenticated" | "unauthenticated", email = "test@example.com") {
+function setAuthState(status: "loading" | "authenticated" | "unauthenticated", username = "testuser") {
   vi.mocked(useAuth).mockReturnValue({
     status,
-    user: status === "authenticated" ? { id: "user-123", email } : null,
+    user: status === "authenticated" ? { id: "user-123", username } : null,
     signIn: mockSignIn,
     signUp: mockSignUp,
     signOut: mockSignOut,

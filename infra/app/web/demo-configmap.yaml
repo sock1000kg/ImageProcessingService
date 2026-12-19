@@ -6,5 +6,5 @@ metadata:
     app.kubernetes.io/name: web-demo-config
     app.kubernetes.io/component: web
 data:
-  # Single source of truth for the demo account email, shared by deployment/web and cronjob/web-demo-reset.
-  DEMO_USER_EMAIL: demo@redactfunnel.com
+  # Single source of truth for the demo account username, shared by deployment/web and cronjob/web-demo-reset.
+  DEMO_USER_USERNAME: demo

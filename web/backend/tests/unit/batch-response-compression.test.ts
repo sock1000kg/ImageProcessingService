@@ -94,7 +94,7 @@ describe("Batch response slimming and HTTP compression", () => {
     } as never);
 
     config.JWT_SECRET = "test-secret-with-at-least-32-characters";
-    const token = createAccessToken({ id: "user-1", email: "user@example.com" });
+    const token = createAccessToken({ id: "user-1", username: "user1" });
     const app = createApp();
     const server = http.createServer(app);
     await new Promise<void>((resolve) => server.listen(0, resolve));

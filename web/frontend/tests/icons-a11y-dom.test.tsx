@@ -2,7 +2,7 @@
 /**
  * Accessibility and Phosphor icon integration DOM tests (Task 69).
  * Verifies accessible names of icon-backed navigation links, skip link behavior,
- * sign out tooltip email binding, and icon-only button naming across layouts.
+ * sign out tooltip username binding, and icon-only button naming across layouts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
@@ -25,10 +25,10 @@ const mockSignIn = vi.fn().mockResolvedValue(undefined);
 const mockSignUp = vi.fn().mockResolvedValue(undefined);
 const mockSignOut = vi.fn().mockResolvedValue(undefined);
 
-function setAuthState(status: "loading" | "authenticated" | "unauthenticated", email = "operator@redactfunnel.test") {
+function setAuthState(status: "loading" | "authenticated" | "unauthenticated", username = "operator") {
   vi.mocked(useAuth).mockReturnValue({
     status,
-    user: status === "authenticated" ? { id: "user-42", email } : null,
+    user: status === "authenticated" ? { id: "user-42", username } : null,
     signIn: mockSignIn,
     signUp: mockSignUp,
     signOut: mockSignOut,
@@ -111,9 +111,9 @@ describe("Icons, Focus and Accessibility DOM Tests (Task 69)", () => {
     expect(skipLink).toBeNull();
   });
 
-  it("sign out button has title containing the user email at all widths", () => {
-    const testEmail = "privacy-admin@example.org";
-    setAuthState("authenticated", testEmail);
+  it("sign out button has title containing the user username at all widths", () => {
+    const testUsername = "privacy-admin";
+    setAuthState("authenticated", testUsername);
     render(
       <MemoryRouter initialEntries={["/"]}>
         <App />
@@ -121,7 +121,7 @@ describe("Icons, Focus and Accessibility DOM Tests (Task 69)", () => {
     );
 
     const signOutBtn = screen.getByRole("button", { name: /sign out/i });
-    expect(signOutBtn.getAttribute("title")).toBe(testEmail);
+    expect(signOutBtn.getAttribute("title")).toBe(testUsername);
   });
 
   it("icon-only buttons retain accessible names such as the error toast Dismiss button", () => {

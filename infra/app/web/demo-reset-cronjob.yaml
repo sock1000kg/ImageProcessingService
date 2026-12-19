@@ -75,11 +75,11 @@ spec:
                       key: password
                 - name: DATABASE_URL
                   value: postgresql://imgproc:$(PGPASSWORD)@postgresql:5432/imgproc
-                - name: DEMO_USER_EMAIL
+                - name: DEMO_USER_USERNAME
                   valueFrom:
                     configMapKeyRef:
                       name: web-demo-config
-                      key: DEMO_USER_EMAIL
+                      key: DEMO_USER_USERNAME
                 - name: DEMO_USER_PASSWORD
                   valueFrom:
                     secretKeyRef:
